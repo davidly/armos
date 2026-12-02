@@ -44,10 +44,10 @@ ArmOS is a C++ app that can load and run standard/ELF Linux Arm64 binaries on ot
 
 ## Validation
 * I've tested on AMD64 and Arm64 machines running Windows along with AMD64, Arm32, Arm64, and RISC-V64 machines running Linux. I also tested on an M3 macOS 15.0 BuildVersion 24A335.
-* The c_tests folder has a number of C and C++ apps that can be built with mall.sh (make all) on an Arm64 Linux machine. I'm sure cross-compilation will work too, though I haven't tested it. These apps are built with various optimization flags: -O0, -O1, -O2, -O3, and -Ofast. Each variation utilizes different Arm64 instructions, which improves test coverage.
+* The c_tests folder has a number of C and C++ apps that can be built with mall.sh (make all) on an Arm64 Linux machine. The Apple Silicon macOS cross-compilation setup below also builds these tests. These apps are built with various optimization flags: -O0, -O1, -O2, -O3, and -Ofast. Each variation utilizes different Arm64 instructions, which improves test coverage.
 * The rust_tests folder has a number of Rust apps that can be built with mall.sh on an Arm64 Linux machine. The apps are built with optimization levels 0, 1, 2, and 3 using -C opt-level=.
 * I've also tested with emulators found in my sister repos: NTVAO (Apple 1 + 6502), NTVCM (CP/M 2.2 + 8080/Z80), NTVDM (MS-DOS 3.x + 8086), RVOS (Linux + RISC-V64). ArmOS runs all of these emulators when they are compiled for Arm64 (tested with g++ and clang optimization flags -O2, -O3, and -Ofast). ArmOS also runs itself recursively an arbitrary number of times. RVOS runs ArmOS when it's compiled for RISC-V64. I've validated ArmOS running RVOS running NTVDM running NTVCM running Turbo Pascal for CP/M 2.2; performance isn't great.
-* Testing of ArmOS on Windows is done with the Microsoft C++ compiler. On Linux I use g++ and clang. On macOS I use the native clang C++ compiler g++ maps to. All test apps are built on Arm64 Linux using g++, clang, and Rust.
+* Testing of ArmOS on Windows is done with the Microsoft C++ compiler. On Linux I use g++ and clang. On macOS I use the native clang C++ compiler g++ maps to. C/C++ tests can be built on Arm64 Linux or cross-compiled on Apple Silicon macOS as described below; Rust tests are built separately.
 * CoreMark runs with correct results about 50x slower than native speed: [https://github.com/eembc/coremark/tree/main](https://github.com/eembc/coremark/tree/main) Note that the Makefile must be updated to link the binary -static.
 
 ## C/C++ Tests
@@ -122,6 +122,31 @@ ld -static -o $1 $1.o noclib.o djlclib.o
 * Why did you build this? I wanted to learn about Arm64.
 * What use is this emulator? Not much beyond a learning tool. Oh, and it's kind of neat to run Arm64 apps on non-Arm64 CPUs.
 * Wow, the emulator looks really slow. Why? I strived for clarity rather than performance. This is espcially true for SIMD instructions.
-* Will you implement the full instruction set? I currently plan to, if I can find a reasonable way to test it. To date all testing is with actual apps, not with assembly code.
+* Will you implement the full instruction set? I currently plan to, if I can find a reasonable way to test it. Testing combines real applications with focused assembly and inline-assembly instruction regressions.
 * This is very silly but/so I'd like to help. I would appreciate pull requests to complete the full instruction set, reuse more code, and improve performance.
     
+
+## Building C/C++ tests on Apple Silicon macOS
+
+Install Xcode Command Line Tools and Homebrew prerequisites, then build the native macOS GCC 14.3 / binutils 2.43.1 cross-toolchain:
+
+```sh
+xcode-select --install # If developer tools are not already installed.
+brew install gmp mpfr libmpc isl llvm
+cd ~/github/armos
+bash tools/build-macos-toolchain.sh
+cd c_tests
+bash mall.sh                 # GCC and Clang; -O0, -O1, -O2, -O3, -Ofast; assembly tests
+bash mone.sh tatomic         # one test, both compilers, all levels
+bash build-macos.sh tatomic 2 # one test at -O2
+```
+
+The toolchain produces static ARM64 Linux/glibc executables in `bin*` and `clangbin*`. It reuses checksum-verified Bootlin 2025.08 target headers/libraries and builds native macOS compiler tools from checksum-verified GNU sources. It does not run Linux compiler executables. Build work defaults to a temporary directory; pass `[work-directory [install-prefix]]` to the toolchain builder to override it. Set `JOBS` to control build parallelism. The installed toolchain defaults to `toolchains/aarch64-gcc-14.3.0-macos`; `ARMOS_TOOLCHAIN` overrides test builds. `CLANGXX` overrides `/opt/homebrew/opt/llvm/bin/clang++`. These builders install C/C++ support; Fortran and Rust are separate.
+
+Build the emulator with `bash mrmac.sh`, then run tests from the repository root, e.g. `./armos c_tests/bin2/tatomic` and `./armos c_tests/clangbin2/tatomic`. The existing `runall.sh` also runs Rust tests and compares with its historical baseline; compiler, libc, timing, and filesystem differences may require reviewing that comparison. `nantst` keeps IEEE floating-point behavior even at `-Ofast`.
+
+Local validation reports are kept in `c_tests/macos-validation/` and are not part of the source checkout. The December 1, 2026 run built all 520 C/C++ binaries, passed all four assembly tests, and passed all 490 automated C runs. The former Clang `wcsstr` failures were traced to vector `UMULL`/`UMULL2` storing products of 32-bit inputs in 32-bit lanes instead of their required 64-bit lanes, corrupting the alphabet buffer before the search. The widened stores are now correct.
+
+ARMOS implements scalar single/double-precision `FRINTN` and `FCVTNS` (32/64-bit signed integer destinations), plus signed pairwise `SMINP`/`SMAXP` for all six vector arrangements. `c_tests/tarmops.c` checks ties-to-even rounding, signed zeros, infinities, NaNs, conversion saturation, zero-register writes, source/destination overlap, signed lane extrema, clearing unused lanes, and `UMULL`/`UMULL2` widening across all lane widths and source/destination overlaps. Its 1,184 checks pass with both compilers at every optimization level and natively on this Mac's ARM processor. Build it with `bash c_tests/build-macos.sh tarmops` and run it with `./armos c_tests/bin2/tarmops`.
+
+The setup also fixes `DC ZVA` block size/alignment and treats `CHKFEAT` as a no-op when guarded control stacks are absent; `c_tests/tdczva.s` covers those startup fixes. Terminal/interactive applications are compiled but require separate interactive testing.

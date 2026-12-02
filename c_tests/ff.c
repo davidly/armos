@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdint.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <time.h>

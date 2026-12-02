@@ -1,9 +1,13 @@
 #!/bin/bash
+# macOS builds static Linux tests with the native-hosted cross toolchains.
+if [ "$(uname -s)" = Darwin ]; then
+    exec bash "$(dirname -- "$0")/build-macos.sh"
+fi
 
 for arg in tcmp t e printint sieve simple tmuldiv tpi ts tarray tbits trw trw2 tmmap tstr \
            tdir fileops ttime tm glob tap tsimplef tphi tf ttt td terrno t_setjmp tex \
            tprintf pis mm tao ttypes nantst sleeptm tatomic lenum tregex trename \
-           nqueens ff an ba tgets fopentst targs na termiosf wumpus taux;
+           nqueens ff an ba tgets fopentst targs na termiosf wumpus taux tarmops;
 do
     echo $arg
     for optflag in 0 1 2 3 fast;

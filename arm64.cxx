@@ -1660,6 +1660,12 @@ void Arm64::trace_state()
             if ( 0 != bits2322 )
                 unhandled();
 
+            if ( 0xd503251f == op ) // CHKFEAT without GCS is a NOP
+            {
+                tracer.Trace( "chkfeat x16\n" );
+                break;
+            }
+
             if ( 0xd503201f == op ) // nop
             {
                 tracer.Trace( "nop\n" );
@@ -2482,7 +2488,16 @@ void Arm64::trace_state()
             uint64_t bits14_10 = opbits( 10, 5 );
             uint64_t bits15_10 = opbits( 10, 6 );
 
-            if ( bit21 && 0 == bits20_16 && 6 == bits15_10 ) // REV16 <Vd>.<T>, <Vn>.<T>
+            if ( bit21 && ( 0x29 == bits15_10 || 0x2b == bits15_10 ) ) // SMAXP / SMINP
+            {
+                uint64_t size = opbits( 22, 2 );
+                if ( 3 == size )
+                    unhandled();
+                uint64_t m = opbits( 16, 5 );
+                const char * pT = get_ld1_vector_T( size, Q );
+                tracer.Trace( "%s v%llu.%s, v%llu.%s, v%llu.%s\n", ( 0x2b == bits15_10 ) ? "sminp" : "smaxp", d, pT, n, pT, m, pT );
+            }
+            else if ( bit21 && 0 == bits20_16 && 6 == bits15_10 ) // REV16 <Vd>.<T>, <Vn>.<T>
             {
                 uint64_t size = opbits( 22, 2 );
                 if ( 0 != size )
@@ -2924,7 +2939,12 @@ void Arm64::trace_state()
             uint64_t rmode = opbits( 19, 2 );
             //tracer.Trace( "ftype %llu, bit21 %llu, rmode %llu, bits18_10 %#llx\n", ftype, bit21, rmode, bits18_10 );
 
-            if ( 0x1e == hi8 && 4 == bits21_19 && 0x130 == bits18_10 ) // FRINTP <Dd>, <Dn>
+            if ( 0x1e == hi8 && 4 == bits21_19 && 0x110 == bits18_10 ) // FRINTN <Sd|Dd>, <Sn|Dn>
+            {
+                char t = ( 0 == ftype ) ? 's' : ( 1 == ftype ) ? 'd' : '?';
+                tracer.Trace( "frintn %c%llu, %c%llu\n", t, d, t, n );
+            }
+            else if ( 0x1e == hi8 && 4 == bits21_19 && 0x130 == bits18_10 ) // FRINTP <Dd>, <Dn>
             {
                 char t = ( 0 == ftype ) ? 's' : ( 3 == ftype ) ? 'h' : ( 1 == ftype ) ? 'd' : '?';
                 tracer.Trace( "frintp %c%llu, %c%llu\n", t, d, t, n );
@@ -2970,6 +2990,11 @@ void Arm64::trace_state()
             {
                 char type = ( 0 == ftype ) ? 's' : ( 1 == ftype ) ? 'd' : ( 3 == ftype ) ? 'h' : '?';
                 tracer.Trace( "fcvtmu %s, %c%llu\n", reg_or_zr( d, sf ), type, n );
+            }
+            else if ( 4 == bits21_19 && 0 == bits18_10 ) // FCVTNS <Wd|Xd>, <Sn|Dn>
+            {
+                char type = ( 0 == ftype ) ? 's' : ( 1 == ftype ) ? 'd' : '?';
+                tracer.Trace( "fcvtns %s, %c%llu\n", reg_or_zr( d, sf ), type, n );
             }
             else if ( 4 == bits21_19 && 0x100 == bits18_10 ) // FCVTAS <Xd>, <Dn>
             {
@@ -5746,7 +5771,7 @@ uint64_t Arm64::run( void )
                 if ( 0 != bits2322 )
                     unhandled();
 
-                if ( 0xd503201f == op ) // nop
+                if ( 0xd503201f == op || 0xd503251f == op ) // NOP or CHKFEAT (no guarded control stack)
                     break;
 
                 uint64_t upper20 = opbits( 12, 20 );
@@ -5772,7 +5797,7 @@ uint64_t Arm64::run( void )
                     else if ( ( 3 == op0 ) && ( 14 == n ) && ( 3 == op1 ) && ( 0 == m ) && ( 0 == op2 ) ) // cntfrq_el0 counter-timer frequency register
                         regs[ t ] = 1000000000; // nanoseconds = billionths of a second
                     else if ( ( 3 == op0 ) && ( 0 == n ) && ( 3 == op1 ) && ( 0 == m ) && ( 7 == op2 ) ) // DCZID_EL0. data cache block size for dc zva instruction
-                        regs[ t ] = 4; // doesn't matter becasuse there is no caching in the emulator
+                        regs[ t ] = 4; // log2 of the DC ZVA block size in 4-byte words: 64 bytes
                     else if ( ( 3 == op0 ) && ( 0 == n ) && ( 0 == op1 ) && ( 0 == m ) && ( 0 == op2 ) ) // mrs x, midr_el1
                         regs[ t ] = 0x595a5449; // ITZY don't you know you have a superpower? // my dev machine: 0x410fd4c0;
                     else if ( ( 3 == op0 ) && ( 13 == n ) && ( 3 == op1 ) && ( 0 == m ) && ( 2 == op2 ) ) // software thread id
@@ -5793,7 +5818,7 @@ uint64_t Arm64::run( void )
                         // branch target identification (ignore)
                     }
                     else if ( ( 1 == op0 ) && ( 7 == n ) && ( 3 == op1 ) && ( 4 == m ) && ( 1 == op2 ) )
-                        memset( getmem( regs[ t ] ), 0, 4 * 32 ); // dc zva <Xt>
+                        memset( getmem( regs[ t ] & ~UINT64_C( 63 ) ), 0, 64 ); // dc zva: aligned block matching DCZID_EL0
                     else if ( ( 0 == op0 ) && ( 2 == n ) && ( 3 == op1 ) && ( 0 == m ) && ( 7 == op2 ) ) // xpaclri
                     {
                         // do nothing
@@ -6567,7 +6592,7 @@ uint64_t Arm64::run( void )
                                 else if ( 2 == ebytes )
                                     target.set32( e, (uint32_t) vregs[ n ].get16( e + eoffset ) * (uint32_t) vregs[ m ].get16( e + eoffset ) );
                                 else if ( 4 == ebytes )
-                                    target.set32( e, (uint64_t) vregs[ n ].get32( e + eoffset ) * (uint64_t) vregs[ m ].get32( e + eoffset ) );
+                                    target.set64( e, (uint64_t) vregs[ n ].get32( e + eoffset ) * (uint64_t) vregs[ m ].get32( e + eoffset ) );
                                 else
                                     unhandled();
                             }
@@ -7521,6 +7546,44 @@ uint64_t Arm64::run( void )
                         else if ( 4 == ebytes )
                             vregs[ d ].set32( 0, cur_i32 );
                     }
+                    else if ( 0x29 == bits15_10 || 0x2b == bits15_10 ) // SMAXP / SMINP
+                    {
+                        uint64_t m = opbits( 16, 5 );
+                        uint64_t size = opbits( 22, 2 );
+                        if ( 3 == size )
+                            unhandled(); // no 64-bit element variant
+                        uint64_t ebytes = 1ull << size;
+                        uint64_t elements = datasize / ( 8 * ebytes );
+                        vec16_t target;
+
+                        // Adjacent pairs from Vn fill the low half; pairs from Vm fill the high half.
+                        // Delay the destination write until both sources have been consumed.
+                        for ( uint64_t e = 0; e < elements; e++ )
+                        {
+                            vec16_t & source = vregs[ ( e < elements / 2 ) ? n : m ];
+                            uint64_t pair = 2 * ( e % ( elements / 2 ) );
+                            if ( 1 == ebytes )
+                            {
+                                int8_t a = (int8_t) source.get8( pair );
+                                int8_t b = (int8_t) source.get8( pair + 1 );
+                                target.set8( e, ( 0x2b == bits15_10 ) ? get_min( a, b ) : get_max( a, b ) );
+                            }
+                            else if ( 2 == ebytes )
+                            {
+                                int16_t a = (int16_t) source.get16( pair );
+                                int16_t b = (int16_t) source.get16( pair + 1 );
+                                target.set16( e, ( 0x2b == bits15_10 ) ? get_min( a, b ) : get_max( a, b ) );
+                            }
+                            else
+                            {
+                                int32_t a = (int32_t) source.get32( pair );
+                                int32_t b = (int32_t) source.get32( pair + 1 );
+                                target.set32( e, ( 0x2b == bits15_10 ) ? get_min( a, b ) : get_max( a, b ) );
+                            }
+                        }
+                        vregs[ d ] = target;
+                        trace_vregs();
+                    }
                     else if ( 0x19 == bits15_10 || 0x1b == bits15_10 ) // SMAX <Vd>.<T>, <Vn>.<T>, <Vm>.<T>    ;    SMIN <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
                     {
                         uint64_t m = opbits( 16, 5 );
@@ -8186,7 +8249,21 @@ uint64_t Arm64::run( void )
                 uint64_t n = opbits( 5, 5 );
                 uint64_t d = opbits( 0, 5 );
 
-                if ( 0x1e == hi8 && 4 == bits21_19 && 0x130 == bits18_10 ) // FRINTP <Dd>, <Dn>
+                if ( 0x1e == hi8 && 4 == bits21_19 && 0x110 == bits18_10 ) // FRINTN <Sd|Dd>, <Sn|Dn>
+                {
+                    // The rounding mode is fixed, independently of FPCR.RMode.
+                    // Build a temporary so an aliased source survives and the upper bits clear.
+                    vec16_t target;
+                    if ( 0 == ftype )
+                        target.setf( 0, (float) round_double( vregs[ n ].getf( 0 ), FPRounding_TIEEVEN ) );
+                    else if ( 1 == ftype )
+                        target.setd( 0, round_double( vregs[ n ].getd( 0 ), FPRounding_TIEEVEN ) );
+                    else
+                        unhandled();
+                    vregs[ d ] = target;
+                    trace_vregs();
+                }
+                else if ( 0x1e == hi8 && 4 == bits21_19 && 0x130 == bits18_10 ) // FRINTP <Dd>, <Dn>
                 {
                     if ( 0 == ftype )
                         vregs[ d ].setf( 0, (float) round_double( vregs[ n ].getf( 0 ), FPRounding_POSINF ) );
@@ -8342,6 +8419,16 @@ uint64_t Arm64::run( void )
                         regs[ d ] = round_int_from_double<uint64_t>( vregs[ n ].getd( 0 ), 0, FPRounding_NEGINF );
                     else
                         unhandled();
+                }
+                else if ( 4 == bits21_19 && 0 == bits18_10 ) // FCVTNS <Wd|Xd>, <Sn|Dn>
+                {
+                    if ( 0 != ftype && 1 != ftype )
+                        unhandled();
+                    double value = ( 0 == ftype ) ? (double) vregs[ n ].getf( 0 ) : vregs[ n ].getd( 0 );
+                    uint64_t result = sf ? (uint64_t) round_int_from_double<int64_t>( value, 0, FPRounding_TIEEVEN ) :
+                                          (uint32_t) round_int_from_double<int32_t>( value, 0, FPRounding_TIEEVEN );
+                    if ( 31 != d ) // the integer destination may be the zero register
+                        regs[ d ] = result;
                 }
                 else if ( 4 == bits21_19 && 0x100 == bits18_10 ) // FCVTAS <Xd>, <Dn>
                 {

@@ -18,6 +18,12 @@ do
         _clangbuild="clang-18 -x c++ "$arg".c -o clangbin"$optflag"/"$arg" -O"$optflag" -static -Wno-implicit-const-int-float-conversion -fsigned-char -Wno-format -Wno-format-security -std=c++14 -lm -lstdc++"
         _gnubuild="g++ "$arg".c -o bin"$optflag"/"$arg" -O"$optflag" -static -fsigned-char -Wno-format -Wno-format-security"
 
+        # NaN, infinity, and signed-zero checks require IEEE semantics.
+        if [ "$arg" = nantst ] && [ "$optflag" = fast ]; then
+            _clangbuild="$_clangbuild -fno-fast-math"
+            _gnubuild="$_gnubuild -fno-fast-math"
+        fi
+
         if [ "$optflag" != "fast" ]; then
             $_clangbuild &
             $_gnubuild &

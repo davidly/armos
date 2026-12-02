@@ -1720,6 +1720,8 @@ void Arm64::trace_state()
                     tracer.Trace( "dc zva, %s\n", reg_or_zr( t, true ) ); // data cache operation
                 else if ( ( 0 == op0 ) && ( 2 == n ) && ( 3 == op1 ) && ( 0 == m ) && ( 7 == op2 ) ) // xpaclri
                     tracer.Trace( "xpaclri\n" );
+                else if ( ( 3 == op0 ) && ( 4 == n ) && ( 3 == op1 ) && ( 4 == m ) && ( 1 == op2 ) ) // msr fpsr, xt
+                    tracer.Trace( "msr fpsr, %s\n", reg_or_zr( t, true ) );
                 else if ( ( 3 == op0 ) && ( 4 == n ) && ( 3 == op1 ) && ( 4 == m ) && ( 0 == op2 ) ) // msr fpcr, xt
                     tracer.Trace( "msr fpcr, x%llu // %s\n", t, get_rmode_text( get_bits( regs[ t ], 22, 2 ) ) );
                 else
@@ -2129,6 +2131,22 @@ void Arm64::trace_state()
                 uint64_t sz = opbit( 22 );
                 pT = sz ? Q ? "2d" : "reserved" : Q ? "4s" : "2s";
                 tracer.Trace( "fcmgt v%llu.%s, v%llu.%s, v%llu.%s\n", d, pT, n, pT, m, pT );
+            }
+            else if ( bit23 && bit21 && 0 == bits20_16 && 0x32 == bits15_10 ) // FCMGE <Vd>.<T>, <Vn>.<T>, #0.0
+            {
+                uint64_t sz = opbit( 22 );
+                if ( sz && !Q )
+                    unhandled();
+                pT = sz ? "2d" : Q ? "4s" : "2s";
+                tracer.Trace( "fcmge v%llu.%s, v%llu.%s, #0.0\n", d, pT, n, pT );
+            }
+            else if ( bit21 && 1 == bits20_16 && 0xa == bits15_10 ) // SQXTUN{2}
+            {
+                if ( size > 2 )
+                    unhandled();
+                const char * pTA = get_saddlp_vector_T( size, 1 );
+                const char * pTB = get_ld1_vector_T( size, Q );
+                tracer.Trace( "sqxtun%s v%llu.%s, v%llu.%s\n", Q ? "2" : "", d, pTB, n, pTA );
             }
             else if ( bit21 && 1 == bits20_16 && 0x12 == bits15_10 ) // UQXTN{2} <Vd>.<Tb>, <Vn>.<Ta>
             {
@@ -5805,7 +5823,7 @@ uint64_t Arm64::run( void )
                     else if ( ( 3 == op0 ) && ( 4 == n ) && ( 3 == op1 ) && ( 4 == m ) && ( 0 == op2 ) ) // mrs x, fpcr
                         regs[ t ] = fpcr;
                     else if ( ( 3 == op0 ) && ( 4 == n ) && ( 3 == op1 ) && ( 4 == m ) && ( 1 == op2 ) ) // mrs x, fpsr
-                        regs[ t ] = 0;
+                        if ( t != 31 ) regs[ t ] = fpsr;
                     else
                         unhandled();
                 }
@@ -5823,6 +5841,8 @@ uint64_t Arm64::run( void )
                     {
                         // do nothing
                     }
+                    else if ( ( 3 == op0 ) && ( 4 == n ) && ( 3 == op1 ) && ( 4 == m ) && ( 1 == op2 ) ) // msr fpsr, xt
+                        fpsr = ( t == 31 ? 0 : regs[ t ] ) & ( UINT64_C( 1 ) << 27 );
                     else if ( ( 3 == op0 ) && ( 4 == n ) && ( 3 == op1 ) && ( 4 == m ) && ( 0 == op2 ) ) // msr fpcr, xt
                     {
                         // If FPCR.AH (bit 1) is 1, then the following instructions use Round to Nearest mode regardless of the value of this bit:
@@ -5950,6 +5970,48 @@ uint64_t Arm64::run( void )
                                 target.set64( e, ( vregs[ n ].getd( e ) > vregs[ m ].getd( e ) ) ? ~0 : 0 );
                             else
                                 unhandled();
+                        }
+                        vregs[ d ] = target;
+                    }
+                    else if ( bit23 && 0 == bits20_16 && 0x32 == bits15_10 ) // FCMGE <Vd>.<T>, <Vn>.<T>, #0.0
+                    {
+                        uint64_t sz = opbit( 22 );
+                        if ( sz && !Q )
+                            unhandled();
+                        uint64_t count = datasize / ( 32ull << sz );
+                        vec16_t target;
+                        for ( uint64_t e = 0; e < count; e++ )
+                        {
+                            if ( sz )
+                                target.set64( e, vregs[ n ].getd( e ) >= 0.0 ? UINT64_MAX : 0 );
+                            else
+                                target.set32( e, vregs[ n ].getf( e ) >= 0.0f ? UINT32_MAX : 0 );
+                        }
+                        vregs[ d ] = target;
+                    }
+                    else if ( 1 == bits20_16 && 0xa == bits15_10 ) // SQXTUN{2}: signed source, unsigned saturated result
+                    {
+                        if ( size > 2 )
+                            unhandled();
+                        elements = 64 / esize;
+                        vec16_t target = Q ? vregs[ d ] : vec16_t();
+                        const uint64_t limit = ( UINT64_C( 1 ) << esize ) - 1;
+                        for ( uint64_t e = 0; e < elements; e++ )
+                        {
+                            int64_t value = ( 1 == ebytes ) ? (int16_t) vregs[ n ].get16( e ) :
+                                            ( 2 == ebytes ) ? (int32_t) vregs[ n ].get32( e ) :
+                                                             (int64_t) vregs[ n ].get64( e );
+                            bool saturated = ( value < 0 ) || ( (uint64_t) value > limit );
+                            uint64_t narrowed = ( value < 0 ) ? 0 : ( (uint64_t) value > limit ) ? limit : (uint64_t) value;
+                            uint64_t lane = e + ( Q ? elements : 0 );
+                            if ( 1 == ebytes )
+                                target.set8( lane, (uint8_t) narrowed );
+                            else if ( 2 == ebytes )
+                                target.set16( lane, (uint16_t) narrowed );
+                            else
+                                target.set32( lane, (uint32_t) narrowed );
+                            if ( saturated )
+                                fpsr |= UINT64_C( 1 ) << 27; // cumulative saturation (QC)
                         }
                         vregs[ d ] = target;
                     }

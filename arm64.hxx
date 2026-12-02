@@ -93,6 +93,7 @@ struct Arm64
     uint64_t pc;
     uint64_t tpidr_el0;             // thread id, can be set and retrieved by apps via msr/mrs tpidr_el0.
     uint64_t fpcr;                  // floating point control register
+    uint64_t fpsr;                  // floating point status register (cumulative saturation)
     bool fN, fZ, fC, fV;            // negative, zero, unsigned carry or overflow, signed overflow.
 
     uint8_t * mem;

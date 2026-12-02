@@ -240,3 +240,29 @@ outer executable while retaining automatic inner-binary selection. Legacy
 suffixed binary locations are fallback options; canonical `bin` builds win.
 For x32 tests use `--variant x32os`; as an outer host, `--outer x32os` selects
 `x64os/x32bin/<inner-emulator>`.
+
+## Local Linux-target test builds on WSL and Windows
+
+The C/C++ build launchers use `tools/build-tests.py` and local cross-compilers,
+so they work independently of the host CPU. The installed GCC 14.3.0 tools
+produce static Linux ELF binaries. Linux tools live under
+`toolchains/aarch64-buildroot-linux-gnu-linux`; Windows-native tools live under
+`toolchains/aarch64-buildroot-linux-gnu-windows-x64`. No PATH change or WSL process is needed
+for a Windows build. Windows DLL dependencies are included with the tools.
+
+From `c_tests`, run `./mall.sh` on Linux or `mall.bat` in Windows cmd.exe.
+GNU and Clang variants are built where the test profile requires both.
+Clang is discovered from PATH, from `C:\Program Files\LLVM\bin` on Windows,
+or through the `CLANGXX` environment variable. The target sysroot and linker
+come from the local GNU toolchain. The existing macOS routes are preserved.
+
+Use `--app e --opt 2` for a small build, `--opt 2` for one optimization
+level, or `-j 2` to reduce concurrency. `BUILD_JOBS` sets the default
+concurrency (six compiler processes). Compiler failures return nonzero.
+
+The root `runall.sh` / `runall.bat` launch the Python test runner. To check
+execution separately from historical text comparisons, use `--no-compare`;
+`--suite c --suite assembly` selects the compiler-generated C and assembly
+tests. Run in an interactive terminal to include terminal-control tests.
+The default profile also includes Rust fixtures; Rust binaries installed
+from the WSL build are the same Linux ELF files used on Windows.

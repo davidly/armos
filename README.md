@@ -110,7 +110,7 @@ The noclib folder has some source files for creating C apps that don't link with
 
 Apps can be built using noclib with a shell script like this:
 ~~~~
-cc -fno-builtin -fsigned-char -Og -S -I . $1.c
+cc -fsigned-char -Og -S -I . $1.c
 cc -fsigned-char -Og -S -I . djlclib.c
 as -o noclib.o noclib.s
 as -o $1.o $1.s

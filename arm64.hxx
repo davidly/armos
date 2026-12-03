@@ -225,6 +225,7 @@ struct Arm64
     uint32_t double_to_fixed_uint32( double d, uint64_t fracbits, FPRounding rounding );
     int32_t double_to_fixed_int32( double d, uint64_t fracbits, FPRounding rounding );
     double round_double( double d, FPRounding rounding );
+    float round_float( float f, FPRounding rounding );
     FPRounding fp_decode_rmode( uint64_t rmode );
     FPRounding fp_decode_rm( uint64_t rm );
 }; //Arm64

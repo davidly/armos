@@ -207,6 +207,22 @@ double Arm64::round_double( double d, FPRounding rounding )
     return d; // keep the compiler happy
 } //round_double
 
+// Round a float to an integral float. NaNs are handled on the raw bits: some hosts (RISC-V)
+// canonicalize NaNs on every float<->double conversion, which would drop the payload that
+// Arm64 preserves. Arm returns the input NaN quieted.
+float Arm64::round_float( float f, FPRounding rounding )
+{
+    uint32_t bits;
+    memcpy( &bits, &f, sizeof( bits ) );
+    if ( ( bits & 0x7f800000 ) == 0x7f800000 && ( bits & 0x007fffff ) )
+    {
+        bits |= 0x00400000;
+        memcpy( &f, &bits, sizeof( f ) );
+        return f;
+    }
+    return (float) round_double( (double) f, rounding );
+} //round_float
+
 // note that fjcvtzs (when implemented) should return AMD64's INDEFINITE for nan and overflow cases
 
 template <typename T> T Arm64::round_int_from_double( double d, uint64_t fracbits, FPRounding rounding )
@@ -8319,7 +8335,7 @@ uint64_t Arm64::run( void )
                     // Build a temporary so an aliased source survives and the upper bits clear.
                     vec16_t target;
                     if ( 0 == ftype )
-                        target.setf( 0, (float) round_double( vregs[ n ].getf( 0 ), FPRounding_TIEEVEN ) );
+                        target.setf( 0, round_float( vregs[ n ].getf( 0 ), FPRounding_TIEEVEN ) );
                     else if ( 1 == ftype )
                         target.setd( 0, round_double( vregs[ n ].getd( 0 ), FPRounding_TIEEVEN ) );
                     else
@@ -8330,7 +8346,7 @@ uint64_t Arm64::run( void )
                 else if ( 0x1e == hi8 && 4 == bits21_19 && 0x130 == bits18_10 ) // FRINTP <Dd>, <Dn>
                 {
                     if ( 0 == ftype )
-                        vregs[ d ].setf( 0, (float) round_double( vregs[ n ].getf( 0 ), FPRounding_POSINF ) );
+                        vregs[ d ].setf( 0, round_float( vregs[ n ].getf( 0 ), FPRounding_POSINF ) );
                     else if ( 1 == ftype )
                         vregs[ d ].setd( 0, round_double( vregs[ n ].getd( 0 ), FPRounding_POSINF ) );
                     else
@@ -8339,7 +8355,7 @@ uint64_t Arm64::run( void )
                 else if ( 0x1e == hi8 && 4 == bits21_19 && 0x170 == bits18_10 ) // FRINTZ <Dd>, <Dn>
                 {
                     if ( 0 == ftype )
-                        vregs[ d ].setf( 0, (float) round_double( vregs[ n ].getf( 0 ), FPRounding_ZERO ) );
+                        vregs[ d ].setf( 0, round_float( vregs[ n ].getf( 0 ), FPRounding_ZERO ) );
                     else if ( 1 == ftype )
                         vregs[ d ].setd( 0, round_double( vregs[ n ].getd( 0 ), FPRounding_ZERO ) );
                     else
@@ -8418,7 +8434,7 @@ uint64_t Arm64::run( void )
                 else if ( 0x1e == hi8 && 4 == bits21_19 && 0x150 == bits18_10 ) // FRINTM <Dd>, <Dn>
                 {
                     if ( 0 == ftype )
-                        vregs[ d ].setf( 0, (float) round_double( (double) vregs[ n ].getf( 0 ), FPRounding_NEGINF ) );
+                        vregs[ d ].setf( 0, round_float( vregs[ n ].getf( 0 ), FPRounding_NEGINF ) );
                     else if ( 1 == ftype )
                         vregs[ d ].setd( 0, round_double( vregs[ n ].getd( 0 ), FPRounding_NEGINF ) );
                     else
@@ -8512,7 +8528,7 @@ uint64_t Arm64::run( void )
                 else if ( 0x1e == hi8 && 4 == bits21_19 && 0x190 == bits18_10 ) // FRINTA <Dd>, <Dn>
                 {
                     if ( 0 == ftype )
-                        vregs[ d ].setf( 0, (float) round_double( (double) vregs[ n ].getf( 0 ), FPRounding_TIEAWAY ) );
+                        vregs[ d ].setf( 0, round_float( vregs[ n ].getf( 0 ), FPRounding_TIEAWAY ) );
                     else if ( 1 == ftype )
                         vregs[ d ].setd( 0, round_double( vregs[ n ].getd( 0 ), FPRounding_TIEAWAY ) );
                     else
@@ -8523,7 +8539,7 @@ uint64_t Arm64::run( void )
                 {
                     FPRounding rounding = fp_decode_rmode( get_bits( fpcr, 22, 2 ) );
                     if ( 0 == ftype )
-                        vregs[ d ].setf( 0, (float) round_double( (double) vregs[ n ].getf( 0 ), rounding ) );
+                        vregs[ d ].setf( 0, round_float( vregs[ n ].getf( 0 ), rounding ) );
                     else if ( 1 == ftype )
                         vregs[ d ].setd( 0, round_double( vregs[ n ].getd( 0 ), rounding ) );
                     else

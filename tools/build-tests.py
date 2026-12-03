@@ -26,7 +26,9 @@ def main():
     parser.add_argument('--app', help='Build one source basename')
     parser.add_argument('--opt', choices=OPTS, help='Build one optimization level')
     parser.add_argument('--listings', action='store_true',
-                        help='Also write objdump disassembly next to each binary (.txt, off by default)')
+                        default=os.environ.get('BUILD_LISTINGS') == '1',
+                        help='Also write objdump disassembly next to each binary (.txt, off by default; '
+                             'BUILD_LISTINGS=1 also enables it)')
     parser.add_argument('-j', '--jobs', type=int, default=int(os.environ.get('BUILD_JOBS', '6')))
     args = parser.parse_args()
     if args.jobs < 1: parser.error('jobs must be positive')

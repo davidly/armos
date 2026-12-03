@@ -5823,7 +5823,9 @@ uint64_t Arm64::run( void )
                     else if ( ( 3 == op0 ) && ( 4 == n ) && ( 3 == op1 ) && ( 4 == m ) && ( 0 == op2 ) ) // mrs x, fpcr
                         regs[ t ] = fpcr;
                     else if ( ( 3 == op0 ) && ( 4 == n ) && ( 3 == op1 ) && ( 4 == m ) && ( 1 == op2 ) ) // mrs x, fpsr
+                    {
                         if ( t != 31 ) regs[ t ] = fpsr;
+                    }
                     else
                         unhandled();
                 }

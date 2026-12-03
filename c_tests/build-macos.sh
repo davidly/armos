@@ -50,4 +50,5 @@ if [ "${#apps[@]}" -gt 1 ]; then
         "$gcc" "$app.s" -o "$app" -nostdlib -static -march=armv8-a
     done
     "$gcc" tttu_arm.s -o tttu_arm -static -march=armv8-a -pthread
+    "$gcc" tfpnan_arm.s -o tfpnan_arm -static -march=armv8-a
 fi

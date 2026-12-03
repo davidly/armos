@@ -174,9 +174,129 @@ static const char * get_rmode_text( uint64_t rmode )
     return "unknown";
 } //get_rmode_text
 
+// Arm64 NaN handling with the default FPCR (DN=0): an operation returns its first signaling NaN
+// operand quieted, else its first quiet NaN operand, keeping the payload. Invalid operations return
+// the default NaN. NaNs are handled on the raw bits because hosts differ: RISC-V returns its canonical
+// NaN for every float <-> double conversion and arithmetic result, and x86's default NaN is negative.
+
+static bool fp_is_snan( float f )
+{
+    uint32_t bits;
+    memcpy( &bits, &f, sizeof( bits ) );
+    return ( 0x7f800000 == ( bits & 0x7f800000 ) ) && ( 0 == ( bits & 0x00400000 ) ) && ( 0 != ( bits & 0x003fffff ) );
+} //fp_is_snan
+
+static bool fp_is_snan( double d )
+{
+    uint64_t bits;
+    memcpy( &bits, &d, sizeof( bits ) );
+    return ( 0x7ff0000000000000 == ( bits & 0x7ff0000000000000 ) ) && ( 0 == ( bits & 0x0008000000000000 ) ) && ( 0 != ( bits & 0x0007ffffffffffff ) );
+} //fp_is_snan
+
+static float fp_quiet( float f )
+{
+    uint32_t bits;
+    memcpy( &bits, &f, sizeof( bits ) );
+    bits |= 0x00400000;
+    memcpy( &f, &bits, sizeof( f ) );
+    return f;
+} //fp_quiet
+
+static double fp_quiet( double d )
+{
+    uint64_t bits;
+    memcpy( &bits, &d, sizeof( bits ) );
+    bits |= 0x0008000000000000;
+    memcpy( &d, &bits, sizeof( d ) );
+    return d;
+} //fp_quiet
+
+template <typename T> static T fp_default_nan();
+
+template <> float fp_default_nan<float>()
+{
+    uint32_t bits = 0x7fc00000;
+    float f;
+    memcpy( &f, &bits, sizeof( f ) );
+    return f;
+} //fp_default_nan
+
+template <> double fp_default_nan<double>()
+{
+    return MY_NAN;
+} //fp_default_nan
+
+// FPProcessNaNs. returns true with the result when an operand is a NaN
+
+template <typename T> static bool process_nans( T a, T b, T & result )
+{
+    bool anan = isnan( a );
+    bool bnan = isnan( b );
+    if ( !anan && !bnan )
+        return false;
+
+    if ( fp_is_snan( a ) )
+        result = fp_quiet( a );
+    else if ( fp_is_snan( b ) )
+        result = fp_quiet( b );
+    else
+        result = anan ? a : b;
+    return true;
+} //process_nans
+
+template <typename T> static bool process_nans3( T a, T b, T c, T & result )
+{
+    bool anan = isnan( a );
+    bool bnan = isnan( b );
+    bool cnan = isnan( c );
+    if ( !anan && !bnan && !cnan )
+        return false;
+
+    if ( fp_is_snan( a ) )
+        result = fp_quiet( a );
+    else if ( fp_is_snan( b ) )
+        result = fp_quiet( b );
+    else if ( fp_is_snan( c ) )
+        result = fp_quiet( c );
+    else
+        result = anan ? a : bnan ? b : c;
+    return true;
+} //process_nans3
+
+// FCVT between single and double precision. A NaN keeps its sign and the top bits of its payload, and is quieted.
+
+static double fcvt_s_to_d( float f )
+{
+    if ( !isnan( f ) )
+        return (double) f; // exact
+
+    uint32_t bits;
+    memcpy( &bits, &f, sizeof( bits ) );
+    uint64_t result = ( (uint64_t) ( bits >> 31 ) << 63 ) | 0x7ff8000000000000 | ( (uint64_t) ( bits & 0x003fffff ) << 29 );
+    double d;
+    memcpy( &d, &result, sizeof( d ) );
+    return d;
+} //fcvt_s_to_d
+
+static float fcvt_d_to_s( double d )
+{
+    if ( !isnan( d ) )
+        return (float) d;
+
+    uint64_t bits;
+    memcpy( &bits, &d, sizeof( bits ) );
+    uint32_t result = ( (uint32_t) ( bits >> 63 ) << 31 ) | 0x7fc00000 | (uint32_t) ( ( bits >> 29 ) & 0x003fffff );
+    float f;
+    memcpy( &f, &result, sizeof( f ) );
+    return f;
+} //fcvt_d_to_s
+
 double Arm64::round_double( double d, FPRounding rounding )
 {
-    if ( isnan( d ) || isinf( d ) )
+    if ( isnan( d ) )
+        return fp_quiet( d );
+
+    if ( isinf( d ) )
         return d;
 
     if ( FPRounding_NEGINF == rounding )
@@ -212,16 +332,29 @@ double Arm64::round_double( double d, FPRounding rounding )
 // Arm64 preserves. Arm returns the input NaN quieted.
 float Arm64::round_float( float f, FPRounding rounding )
 {
-    uint32_t bits;
-    memcpy( &bits, &f, sizeof( bits ) );
-    if ( ( bits & 0x7f800000 ) == 0x7f800000 && ( bits & 0x007fffff ) )
-    {
-        bits |= 0x00400000;
-        memcpy( &f, &bits, sizeof( f ) );
-        return f;
-    }
+    if ( isnan( f ) )
+        return fp_quiet( f );
     return (float) round_double( (double) f, rounding );
 } //round_float
+
+// FRINTN / FRINTM / FRINTP / FRINTZ / FRINTA / FRINTX / FRINTI <Vd>.<T>, <Vn>.<T>
+
+void Arm64::vector_frint( uint64_t d, uint64_t n, uint64_t Q, uint64_t sz, FPRounding rounding )
+{
+    if ( sz && !Q )
+        unhandled(); // 1D is reserved
+
+    vec16_t target;
+    uint64_t elements = ( sz || !Q ) ? 2 : 4;
+    for ( uint64_t e = 0; e < elements; e++ )
+    {
+        if ( sz )
+            target.setd( e, round_double( vregs[ n ].getd( e ), rounding ) );
+        else
+            target.setf( e, round_float( vregs[ n ].getf( e ), rounding ) );
+    }
+    vregs[ d ] = target;
+} //vector_frint
 
 // note that fjcvtzs (when implemented) should return AMD64's INDEFINITE for nan and overflow cases
 
@@ -2190,6 +2323,13 @@ void Arm64::trace_state()
                 const char * pTA = sz ? Q ? "2d" : "reserved" : Q ? "4s" : "2s";
                 tracer.Trace( "fsqrt v%llu.%s, v%llu.%s\n", d, pTA, n, pTA );
             }
+            else if ( bit21 && 1 == bits20_16 && ( ( !bit23 && 0x22 == bits15_10 ) || 0x26 == bits15_10 ) ) // FRINTA / FRINTX / FRINTI <Vd>.<T>, <Vn>.<T>
+            {
+                uint64_t sz = opbit( 22 );
+                const char * pTA = sz ? Q ? "2d" : "reserved" : Q ? "4s" : "2s";
+                const char * name = ( 0x22 == bits15_10 ) ? "frinta" : bit23 ? "frinti" : "frintx";
+                tracer.Trace( "%s v%llu.%s, v%llu.%s\n", name, d, pTA, n, pTA );
+            }
             else if ( bit21 && 8 == bits15_10 ) // USUBL{2} <Vd>.<Ta>, <Vn>.<Tb>, <Vm>.<Tb>
             {
                 const char * pTA = ( 0 == size ) ? "8h" : ( 1 == size ) ? "4s" : ( 2 == size ) ? "2d" : "reserved";
@@ -2237,8 +2377,12 @@ void Arm64::trace_state()
                 tracer.Trace( "neg v%llu.%s, v%llu.%s\n", d, pT, n, pT );
             else if ( bit21 && 0x25 == bits15_10 ) // MLS <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
                 tracer.Trace( "mls v%llu.%s, v%llu.%s, v%llu.%s\n", d, pT, n, pT, m, pT );
-            else if ( 0x6e == hi8 && ( 5 == bits23_21 || 1 == bits23_21 ) && 8 == bits20_17 && 0x32 == bits16_10 ) // FMINNMV S<d>, <Vn>.4S    ;    FMAXNMV S<d>, <Vn>.4S
-                tracer.Trace( "%s s%llu, v%llu.4s\n", 5 == bits23_21 ? "fminnmv" : "fmaxnmv", d, n );
+            else if ( 0x6e == hi8 && ( 5 == bits23_21 || 1 == bits23_21 ) && 8 == bits20_17 && ( 0x32 == bits16_10 || 0x3e == bits16_10 ) ) // FMINNMV / FMAXNMV / FMINV / FMAXV S<d>, <Vn>.4S
+            {
+                bool isMin = ( 5 == bits23_21 );
+                const char * name = ( 0x32 == bits16_10 ) ? ( isMin ? "fminnmv" : "fmaxnmv" ) : ( isMin ? "fminv" : "fmaxv" );
+                tracer.Trace( "%s s%llu, v%llu.4s\n", name, d, n );
+            }
             else if ( !bit23 && bit21 && 0x3f == bits15_10 ) // FDIV <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
             {
                 uint64_t sz = opbit( 22 );
@@ -2455,6 +2599,10 @@ void Arm64::trace_state()
                 uint64_t m = opbits( 16, 5 );
                 tracer.Trace( " cmhi d%llu, d%llu, d%llu\n", d, n, m );
             }
+            else if ( bit21 && 0x43e == bits20_10 ) // FMINP <V><d>, <Vn>.<T>    ;    FMAXP <V><d>, <Vn>.<T>
+            {
+                tracer.Trace( "%s %c%llu, v%llu.%s\n", bit23 ? "fminp" : "fmaxp", sz ? 'd' : 's', d, n, sz ? "2d" : "2s" );
+            }
             else if ( bit21 && 0x432 == bits20_10 ) // FMINNMP <V><d>, <Vn>.<T>    ;    FMAXNMP <V><d>, <Vn>.<T>
             {
                 tracer.Trace( "%s %c%llu, v%llu.%s\n", bit23 ? "fminnmp" : "fmaxnmp", sz ? 'd' : 's', d, n, sz ? "2d" : "2s" );
@@ -2522,7 +2670,14 @@ void Arm64::trace_state()
             uint64_t bits14_10 = opbits( 10, 5 );
             uint64_t bits15_10 = opbits( 10, 6 );
 
-            if ( bit21 && ( 0x29 == bits15_10 || 0x2b == bits15_10 ) ) // SMAXP / SMINP
+            if ( bit21 && 1 == bits20_16 && ( 0x22 == bits15_10 || 0x26 == bits15_10 ) ) // FRINTN / FRINTM / FRINTP / FRINTZ <Vd>.<T>, <Vn>.<T>
+            {
+                uint64_t sz = opbit( 22 );
+                const char * pTA = sz ? Q ? "2d" : "reserved" : Q ? "4s" : "2s";
+                const char * name = bit23 ? ( ( 0x26 == bits15_10 ) ? "frintz" : "frintp" ) : ( ( 0x26 == bits15_10 ) ? "frintm" : "frintn" );
+                tracer.Trace( "%s v%llu.%s, v%llu.%s\n", name, d, pTA, n, pTA );
+            }
+            else if ( bit21 && ( 0x29 == bits15_10 || 0x2b == bits15_10 ) ) // SMAXP / SMINP
             {
                 uint64_t size = opbits( 22, 2 );
                 if ( 3 == size )
@@ -3834,6 +3989,112 @@ double do_fmax( double a, double b )
     return get_max( a, b );
 } //do_fmax
 
+// Arm64 arithmetic with NaN propagation for float and double. NaNs are resolved before any host math so
+// single-precision NaNs never go through a float -> double conversion. For other values, single precision
+// math is done in double then narrowed, which rounds the same as hardware for +, -, *, /, and sqrt.
+
+template <typename T> static T fp_add( T a, T b )
+{
+    T result;
+    if ( process_nans( a, b, result ) )
+        return result;
+    return (T) do_fadd( a, b );
+} //fp_add
+
+template <typename T> static T fp_sub( T a, T b )
+{
+    T result;
+    if ( process_nans( a, b, result ) )
+        return result;
+    return (T) do_fsub( a, b );
+} //fp_sub
+
+template <typename T> static T fp_mul( T a, T b )
+{
+    T result;
+    if ( process_nans( a, b, result ) )
+        return result;
+    return (T) do_fmul( a, b );
+} //fp_mul
+
+template <typename T> static T fp_div( T a, T b )
+{
+    T result;
+    if ( process_nans( a, b, result ) )
+        return result;
+    return (T) do_fdiv( a, b );
+} //fp_div
+
+template <typename T> static T fp_sqrt( T a )
+{
+    if ( isnan( a ) )
+        return fp_quiet( a );
+    if ( a < 0 ) // -0 is fine: sqrt( -0 ) is -0
+        return fp_default_nan<T>();
+    return (T) sqrt( (double) a );
+} //fp_sqrt
+
+// FMAX and FMIN propagate NaNs
+
+template <typename T> static T fp_max( T a, T b )
+{
+    T result;
+    if ( process_nans( a, b, result ) )
+        return result;
+    return (T) do_fmax( a, b );
+} //fp_max
+
+template <typename T> static T fp_min( T a, T b )
+{
+    T result;
+    if ( process_nans( a, b, result ) )
+        return result;
+    return (T) do_fmin( a, b );
+} //fp_min
+
+// FMAXNM and FMINNM prefer a number to a quiet NaN. Signaling NaNs and pairs of NaNs propagate.
+
+template <typename T> static T fp_maxnm( T a, T b )
+{
+    if ( ( isnan( a ) != isnan( b ) ) && !fp_is_snan( a ) && !fp_is_snan( b ) )
+        return isnan( a ) ? b : a;
+    return fp_max( a, b );
+} //fp_maxnm
+
+template <typename T> static T fp_minnm( T a, T b )
+{
+    if ( ( isnan( a ) != isnan( b ) ) && !fp_is_snan( a ) && !fp_is_snan( b ) )
+        return isnan( a ) ? b : a;
+    return fp_min( a, b );
+} //fp_minnm
+
+// FPMulAdd: addend + op1 * op2. The addend's NaN wins over those of the multiplicands, and inf * 0 gives
+// the default NaN even with a quiet NaN addend. Callers negate operands as the instruction requires
+// (FMSUB/FMLS negate op1, FNMADD negates the addend and op1, FNMSUB negates the addend).
+
+template <typename T> static T fp_muladd( T addend, T op1, T op2 )
+{
+    if ( isnan( addend ) || isnan( op1 ) || isnan( op2 ) )
+    {
+        bool inf_times_zero = ( isinf( op1 ) && ( 0 == op2 ) ) || ( ( 0 == op1 ) && isinf( op2 ) );
+        if ( inf_times_zero && !fp_is_snan( addend ) ) // only the addend can be a NaN in this case
+            return fp_default_nan<T>();
+
+        T result;
+        process_nans3( addend, op1, op2, result );
+        return result;
+    }
+
+    return (T) do_fadd( do_fmul( op1, op2 ), addend );
+} //fp_muladd
+
+// FMAXV, FMINV, FMAXNMV, and FMINNMV reduce pairwise: op( op( e0, e1 ), op( e2, e3 ) )
+
+static float fp_reduce4( float ( * op )( float, float ), vec16_t & v )
+{
+    return op( op( v.getf( 0 ), v.getf( 1 ) ), op( v.getf( 2 ), v.getf( 3 ) ) );
+} //fp_reduce4
+
 bool Arm64::check_conditional( uint64_t cond ) const
 {
     assert( cond <= 15 );
@@ -4013,12 +4274,13 @@ uint64_t Arm64::run( void )
                     else if ( 8 == ebytes )
                         mdouble = vregs[ m ].getd( Rmhi );
 
+                    bool fmla = ( 4 == opcode || 6 == opcode );
                     for ( uint64_t e = 0; e < elements; e++ )
                     {
                         if ( 4 == ebytes )
-                            target.setf( e, target.getf( e ) + (float) do_fmul( nvec.getf( e ), mfloat ) );
+                            target.setf( e, fmla ? fp_muladd( target.getf( e ), nvec.getf( e ), mfloat ) : fp_mul( nvec.getf( e ), mfloat ) );
                         else if ( 8 == ebytes )
-                            target.setd( e, target.getd( e ) + do_fmul( nvec.getd( e ), mdouble ) );
+                            target.setd( e, fmla ? fp_muladd( target.getd( e ), nvec.getd( e ), mdouble ) : fp_mul( nvec.getd( e ), mdouble ) );
                     }
 
                     vregs[ d ] = target;
@@ -4179,42 +4441,19 @@ uint64_t Arm64::run( void )
 
                 if ( 0 == ftype ) // float
                 {
-                    // do math using doubles to match the behavior of arm64 hardware (test app ttypes.c validates this)
+                    // fp_muladd does math using doubles to match the behavior of arm64 hardware (test app ttypes.c validates this)
+                    // fmadd: a + n*m, fmsub: a - n*m, fnmadd: -a - n*m, fnmsub: n*m - a
 
-                    double product = do_fmul( vregs[ n ].getf( 0 ), vregs[ m ].getf( 0 ) );
-                    if ( subtract )
-                    {
-                        if ( negate )
-                            vregs[ d ].setf( 0, (float) do_fsub( product, vregs[ a ].getf( 0 ) ) );
-                        else
-                            vregs[ d ].setf( 0, (float) do_fsub( vregs[ a ].getf( 0 ), product ) );
-                    }
-                    else
-                    {
-                        if ( negate )
-                            vregs[ d ].setf( 0, (float) do_fsub( -product, vregs[ a ].getf( 0 ) ) );
-                        else
-                            vregs[ d ].setf( 0, (float) do_fadd( product, vregs[ a ].getf( 0 ) ) );
-                    }
+                    float aval = vregs[ a ].getf( 0 );
+                    float nval = vregs[ n ].getf( 0 );
+                    vregs[ d ].setf( 0, fp_muladd( negate ? -aval : aval, ( subtract != negate ) ? -nval : nval, vregs[ m ].getf( 0 ) ) );
                     memset( vreg_ptr( d, 4 ), 0, 12 );
                 }
                 else if ( 1 == ftype ) // double
                 {
-                    double product = do_fmul( vregs[ n ].getd( 0 ), vregs[ m ].getd( 0 ) );
-                    if ( subtract )
-                    {
-                        if ( negate )
-                            vregs[ d ].setd( 0, do_fsub( product, vregs[ a ].getd( 0 ) ) );
-                        else
-                            vregs[ d ].setd( 0, do_fsub( vregs[ a ].getd( 0 ), product ) );
-                    }
-                    else
-                    {
-                        if ( negate )
-                            vregs[ d ].setd( 0, do_fsub( -product, vregs[ a ].getd( 0 ) ) );
-                        else
-                            vregs[ d ].setd( 0, do_fadd( product, vregs[ a ].getd( 0 ) ) );
-                    }
+                    double aval = vregs[ a ].getd( 0 );
+                    double nval = vregs[ n ].getd( 0 );
+                    vregs[ d ].setd( 0, fp_muladd( negate ? -aval : aval, ( subtract != negate ) ? -nval : nval, vregs[ m ].getd( 0 ) ) );
                     memset( vreg_ptr( d, 8 ), 0, 8 );
                 }
                 else
@@ -4752,13 +4991,13 @@ uint64_t Arm64::run( void )
                         {
                             double element2 = vregs[ m ].getd( index );
                             for ( uint64_t e = 0; e < elements; e++ )
-                                target.setd( e, do_fadd( target.getd( e ), do_fmul( element2, vn.getd( e ) ) ) );
+                                target.setd( e, fp_muladd( target.getd( e ), vn.getd( e ), element2 ) );
                         }
                         else if ( 4 == ebytes )
                         {
-                            double element2 = (double) vregs[ m ].getf( index );
+                            float element2 = vregs[ m ].getf( index );
                             for ( uint64_t e = 0; e < elements; e++ )
-                                target.setf( e, (float) do_fadd( target.getf( e ), do_fmul( element2, vn.getf( e ) ) ) );
+                                target.setf( e, fp_muladd( target.getf( e ), vn.getf( e ), element2 ) );
                         }
                         else
                             unhandled() ;
@@ -4907,13 +5146,13 @@ uint64_t Arm64::run( void )
                         {
                             double mval = vregs[ m ].getd( index );
                             for ( uint64_t e = 0; e < elements; e++ )
-                                vd.setd( e, do_fmul( vn.getd( e ), mval ) );
+                                vd.setd( e, fp_mul( vn.getd( e ), mval ) );
                         }
                         else if ( 4 == ebytes )
                         {
                             float mval = vregs[ m ].getf( index );
                             for ( uint64_t e = 0; e < elements; e++ )
-                                vd.setf( e, (float) do_fmul( vn.getf( e ), mval ) );
+                                vd.setf( e, fp_mul( vn.getf( e ), mval ) );
                         }
                         else
                             unhandled();
@@ -6133,6 +6372,11 @@ uint64_t Arm64::run( void )
                         }
                         vregs[ d ] = target;
                     }
+                    else if ( bit21 && 1 == bits20_16 && ( ( !bit23 && 0x22 == bits15_10 ) || 0x26 == bits15_10 ) ) // FRINTA / FRINTX / FRINTI <Vd>.<T>, <Vn>.<T>
+                    {
+                        FPRounding rounding = ( 0x22 == bits15_10 ) ? FPRounding_TIEAWAY : fp_decode_rmode( get_bits( fpcr, 22, 2 ) );
+                        vector_frint( d, n, Q, opbit( 22 ), rounding );
+                    }
                     else if ( bit23 && 0 == bits20_17 && 0x7e == bits16_10 ) // FSQRT <Vd>.<T>, <Vn>.<T>
                     {
                         uint64_t sz = opbit( 22 );
@@ -6142,9 +6386,9 @@ uint64_t Arm64::run( void )
                         for ( uint64_t e = 0; e < elements; e++ )
                         {
                             if ( 4 == ebytes )
-                                vregs[ d ].setf( e, sqrtf( vregs[ n ].getf( e ) ) );
+                                vregs[ d ].setf( e, fp_sqrt( vregs[ n ].getf( e ) ) );
                             else if ( 8 == ebytes )
-                                vregs[ d ].setd( e, sqrt( vregs[ n ].getd( e ) ) );
+                                vregs[ d ].setd( e, fp_sqrt( vregs[ n ].getd( e ) ) );
                             else
                                 unhandled();
                         }
@@ -6301,16 +6545,21 @@ uint64_t Arm64::run( void )
                                 unhandled();
                         }
                     }
-                    else if ( 0x6e == hi8 && ( 5 == bits23_21 || 1 == bits23_21 ) && 8 == bits20_17 && 0x32 == bits16_10 ) // FMINNMV S<d>, <Vn>.4S    ;    FMAXNMV S<d>, <Vn>.4S
+                    else if ( 0x6e == hi8 && ( 5 == bits23_21 || 1 == bits23_21 ) && 8 == bits20_17 && ( 0x32 == bits16_10 || 0x3e == bits16_10 ) ) // FMINNMV / FMAXNMV / FMINV / FMAXV S<d>, <Vn>.4S
                     {
-                        esize = 32;
-                        ebytes = 4;
-                        elements = datasize / esize;
+                        bool isMin = ( 5 == bits23_21 );
+                        float ( * op )( float, float ) = fp_max<float>;
+                        if ( 0x32 == bits16_10 )
+                        {
+                            if ( isMin )
+                                op = fp_minnm<float>;
+                            else
+                                op = fp_maxnm<float>;
+                        }
+                        else if ( isMin )
+                            op = fp_min<float>;
 
-                        float result = vregs[ n ].getf( 0 );
-                        for ( uint64_t e = 1; e < elements; e++ )
-                            result = ( 5 == bits23_21 ) ? (float) do_fmin( result, vregs[ n ].getf( e ) ) : (float) do_fmax( result, vregs[ n ].getf( e ) );
-
+                        float result = fp_reduce4( op, vregs[ n ] );
                         zero_vreg( d );
                         vregs[ d ].setf( 0, result );
                     }
@@ -6322,10 +6571,10 @@ uint64_t Arm64::run( void )
                         elements = datasize / esize;
                         if ( 4 == ebytes )
                             for ( uint64_t e = 0; e < elements; e++ )
-                                vregs[ d ].setf( e, (float) do_fdiv( vregs[ n ].getf( e ), vregs[ m ].getf( e ) ) );
+                                vregs[ d ].setf( e, fp_div( vregs[ n ].getf( e ), vregs[ m ].getf( e ) ) );
                         else if ( 8 == ebytes )
                             for ( uint64_t e = 0; e < elements; e++ )
-                                vregs[ d ].setd( e, do_fdiv( vregs[ n ].getd( e ), vregs[ m ].getd( e ) ) );
+                                vregs[ d ].setd( e, fp_div( vregs[ n ].getd( e ), vregs[ m ].getd( e ) ) );
                         else
                             unhandled();
                     }
@@ -6468,18 +6717,18 @@ uint64_t Arm64::run( void )
                         for ( uint64_t e = 0; e < elements / 2; e++ )
                         {
                             if ( 8 == ebytes )
-                                target.setd( e, do_fadd( vregs[ n ].getd( 2 * e ), vregs[ n ].getd( 2 * e + 1 ) ) );
+                                target.setd( e, fp_add( vregs[ n ].getd( 2 * e ), vregs[ n ].getd( 2 * e + 1 ) ) );
                             else if ( 4 == ebytes )
-                                target.setf( e, (float) do_fadd( vregs[ n ].getf( 2 * e ), vregs[ n ].getf( 2 * e + 1 ) ) );
+                                target.setf( e, fp_add( vregs[ n ].getf( 2 * e ), vregs[ n ].getf( 2 * e + 1 ) ) );
                             else
                                 unhandled();
                         }
                         for ( uint64_t e = 0; e < elements / 2; e++ )
                         {
                             if ( 8 == ebytes )
-                                target.setd( ( elements / 2 ) + e, do_fadd( vregs[ m ].getd( 2 * e ), vregs[ m ].getd( 2 * e + 1 ) ) );
+                                target.setd( ( elements / 2 ) + e, fp_add( vregs[ m ].getd( 2 * e ), vregs[ m ].getd( 2 * e + 1 ) ) );
                             else if ( 4 == ebytes )
-                                target.setf( ( elements / 2 ) + e, (float) do_fadd( vregs[ m ].getf( 2 * e ), vregs[ m ].getf( 2 * e + 1 ) ) );
+                                target.setf( ( elements / 2 ) + e, fp_add( vregs[ m ].getf( 2 * e ), vregs[ m ].getf( 2 * e + 1 ) ) );
                             else
                                 unhandled();
                         }
@@ -6603,10 +6852,10 @@ uint64_t Arm64::run( void )
 
                         if ( 4 == ebytes )
                             for ( uint64_t e = 0; e < elements; e++ )
-                                target.setf( e, (float) do_fmul( vn.getf( e ), vm.getf( e ) ) );
+                                target.setf( e, fp_mul( vn.getf( e ), vm.getf( e ) ) );
                         else if ( 8 == ebytes )
                             for ( uint64_t e = 0; e < elements; e++ )
-                                target.setd( e, do_fmul( vn.getd( e ), vm.getd( e ) ) );
+                                target.setd( e, fp_mul( vn.getd( e ), vm.getd( e ) ) );
                         else
                             unhandled();
 
@@ -6938,15 +7187,27 @@ uint64_t Arm64::run( void )
                     uint64_t m = opbits( 16, 5 );
                     vregs[ d ].set64( 0 , ( vregs[ n ].get64( 0 ) > vregs[ m ].get64( 0 ) ) ? ~0 : 0 );
                 }
+                else if ( bit21 && 0x43e == bits20_10 ) // FMINP <V><d>, <Vn>.<T>    ;    FMAXP <V><d>, <Vn>.<T>
+                {
+                    uint64_t esize = 32ull << sz;
+                    uint64_t ebytes = esize / 8;
+
+                    if ( 4 == ebytes )
+                        vregs[ d ].setf( 0, bit23 ? fp_min( vregs[ n ].getf( 0 ), vregs[ n ].getf( 1 ) ) : fp_max( vregs[ n ].getf( 0 ), vregs[ n ].getf( 1 ) ) );
+                    else if ( 8 == ebytes )
+                        vregs[ d ].setd( 0, bit23 ? fp_min( vregs[ n ].getd( 0 ), vregs[ n ].getd( 1 ) ) : fp_max( vregs[ n ].getd( 0 ), vregs[ n ].getd( 1 ) ) );
+                    else
+                        unhandled();
+                }
                 else if ( bit21 && 0x432 == bits20_10 ) // FMINNMP <V><d>, <Vn>.<T>    ;    FMAXNMP <V><d>, <Vn>.<T>
                 {
                     uint64_t esize = 32ull << sz;
                     uint64_t ebytes = esize / 8;
 
                     if ( 4 == ebytes )
-                        vregs[ d ].setf( 0, bit23 ? (float) do_fmin( vregs[ n ].getf( 0 ), vregs[ n ].getf( 1 ) ) : (float) do_fmax( vregs[ n ].getf( 0 ), vregs[ n ].getf( 1 ) ) );
+                        vregs[ d ].setf( 0, bit23 ? fp_minnm( vregs[ n ].getf( 0 ), vregs[ n ].getf( 1 ) ) : fp_maxnm( vregs[ n ].getf( 0 ), vregs[ n ].getf( 1 ) ) );
                     else if ( 8 == ebytes )
-                        vregs[ d ].setd( 0, bit23 ? do_fmin( vregs[ n ].getd( 0 ), vregs[ n ].getd( 1 ) ) : do_fmax( vregs[ n ].getd( 0 ), vregs[ n ].getd( 1 ) ) );
+                        vregs[ d ].setd( 0, bit23 ? fp_minnm( vregs[ n ].getd( 0 ), vregs[ n ].getd( 1 ) ) : fp_maxnm( vregs[ n ].getd( 0 ), vregs[ n ].getd( 1 ) ) );
                     else
                         unhandled();
                 }
@@ -6955,13 +7216,13 @@ uint64_t Arm64::run( void )
                     uint64_t m = opbits( 16, 5 );
                     if ( sz )
                     {
-                        double result = fabs( vregs[ n ].getd( 0 ) - vregs[ m ].getd( 0 ) );
+                        double result = fabs( fp_sub( vregs[ n ].getd( 0 ), vregs[ m ].getd( 0 ) ) );
                         zero_vreg( d );
                         vregs[ d ].setd( 0, result );
                     }
                     else
                     {
-                        float result = fabsf( vregs[ n ].getf( 0 ) - vregs[ m ].getf( 0 ) );
+                        float result = fabsf( fp_sub( vregs[ n ].getf( 0 ), vregs[ m ].getf( 0 ) ) );
                         zero_vreg( d );
                         vregs[ d ].setf( 0, result );
                     }
@@ -6970,13 +7231,13 @@ uint64_t Arm64::run( void )
                 {
                     if ( sz )
                     {
-                        double result = do_fadd( vregs[ n ].getd( 0 ), vregs[ n ].getd( 1 ) );
+                        double result = fp_add( vregs[ n ].getd( 0 ), vregs[ n ].getd( 1 ) );
                         vregs[ d ].setd( 0, result );
                         vregs[ d ].set64( 1, 0 );
                     }
                     else
                     {
-                        float result = (float) do_fadd( vregs[ n ].getf( 0 ), vregs[ n ].getf( 1 ) );
+                        float result = fp_add( vregs[ n ].getf( 0 ), vregs[ n ].getf( 1 ) );
                         zero_vreg( d );
                         vregs[ d ].setf( 0, result );
                     }
@@ -7041,7 +7302,13 @@ uint64_t Arm64::run( void )
 
                 if ( bit21 )
                 {
-                    if ( 0 == bits20_16 && 6 == bits15_10 ) // REV16 <Vd>.<T>, <Vn>.<T>
+                    if ( 1 == bits20_16 && ( 0x22 == bits15_10 || 0x26 == bits15_10 ) ) // FRINTN / FRINTM / FRINTP / FRINTZ <Vd>.<T>, <Vn>.<T>
+                    {
+                        bool o1 = ( 0x26 == bits15_10 );
+                        FPRounding rounding = bit23 ? ( o1 ? FPRounding_ZERO : FPRounding_POSINF ) : ( o1 ? FPRounding_NEGINF : FPRounding_TIEEVEN );
+                        vector_frint( d, n, Q, opbit( 22 ), rounding );
+                    }
+                    else if ( 0 == bits20_16 && 6 == bits15_10 ) // REV16 <Vd>.<T>, <Vn>.<T>
                     {
                         uint64_t size = opbits( 22, 2 );
                         if ( 0 != size )
@@ -7096,7 +7363,7 @@ uint64_t Arm64::run( void )
                                     if ( fpcr_ah )
                                         result = mval;
                                     else
-                                        result = (float) MY_NAN;
+                                        process_nans( nval, mval, result );
                                 }
                                 else
                                 {
@@ -7120,7 +7387,7 @@ uint64_t Arm64::run( void )
                                     if ( fpcr_ah )
                                         result = mval;
                                     else
-                                        result = MY_NAN;
+                                        process_nans( nval, mval, result );
                                 }
                                 else
                                 {
@@ -7503,7 +7770,7 @@ uint64_t Arm64::run( void )
                         for ( uint64_t e = 0; e < elements; e++ )
                         {
                             if ( 4 == ebytes )
-                                target.setd( e, round_double( (double) vregs[ n ].getf( e + ( Q ? 2 : 0 ) ), fp_decode_rmode( get_bits( fpcr, 22, 2 ) ) ) );
+                                target.setd( e, fcvt_s_to_d( vregs[ n ].getf( e + ( Q ? 2 : 0 ) ) ) ); // widening is exact; no rounding
                             else
                                 unhandled();
                         }
@@ -7548,7 +7815,7 @@ uint64_t Arm64::run( void )
                             unhandled(); // H floats not supported
 
                         for ( uint64_t e = 0; e < elements; e++ )
-                            target.setf( ( Q ? 2 : 0 ) + e, (float) vregs[ n ].getd( e ) );
+                            target.setf( ( Q ? 2 : 0 ) + e, fcvt_d_to_s( vregs[ n ].getd( e ) ) );
                         vregs[ d ] = target;
                     }
                     else if ( 0x31 == bits15_10 ) // FMINNM <Vd>.<T>, <Vn>.<T>, <Vm>.<T> ;    FMAXNM <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
@@ -7562,9 +7829,9 @@ uint64_t Arm64::run( void )
                         for ( uint64_t e = 0; e < elements; e++ )
                         {
                             if ( 4 == ebytes )
-                                vregs[ d ].setf( e, bit23 ? (float) do_fmin( vregs[ n ].getf( e ), vregs[ m ].getf( e ) ) : (float) do_fmax( vregs[ n ].getf( e ), vregs[ m ].getf( e ) ) );
+                                vregs[ d ].setf( e, bit23 ? fp_minnm( vregs[ n ].getf( e ), vregs[ m ].getf( e ) ) : fp_maxnm( vregs[ n ].getf( e ), vregs[ m ].getf( e ) ) );
                             else if ( 8 == ebytes )
-                                vregs[ d ].setd( e, bit23 ? do_fmin( vregs[ n ].getd( e ), vregs[ m ].getd( e ) ) : do_fmax( vregs[ n ].getd( e ), vregs[ m ].getd( e ) ) );
+                                vregs[ d ].setd( e, bit23 ? fp_minnm( vregs[ n ].getd( e ), vregs[ m ].getd( e ) ) : fp_maxnm( vregs[ n ].getd( e ), vregs[ m ].getd( e ) ) );
                             else
                                 unhandled();
                         }
@@ -7717,10 +7984,10 @@ uint64_t Arm64::run( void )
 
                         if ( 4 == ebytes )
                             for ( uint64_t e = 0; e < elements; e++ )
-                                vregs[ d ].setf( e, (float) do_fsub( vregs[ n ].getf( e ), vregs[ m ].getf( e ) ) );
+                                vregs[ d ].setf( e, fp_sub( vregs[ n ].getf( e ), vregs[ m ].getf( e ) ) );
                         else if ( 8 == ebytes )
                             for ( uint64_t e = 0; e < elements; e++ )
-                                vregs[ d ].setd( e, do_fsub( vregs[ n ].getd( e ), vregs[ m ].getd( e ) ) );
+                                vregs[ d ].setd( e, fp_sub( vregs[ n ].getd( e ), vregs[ m ].getd( e ) ) );
                         else
                             unhandled();
                     }
@@ -7734,10 +8001,10 @@ uint64_t Arm64::run( void )
 
                         if ( 4 == ebytes )
                             for ( uint64_t e = 0; e < elements; e++ )
-                                vregs[ d ].setf( e, (float) do_fsub( vregs[ d ].getf( e ), do_fmul( vregs[ n ].getf( e ), vregs[ m ].getf( e ) ) ) );
+                                vregs[ d ].setf( e, fp_muladd( vregs[ d ].getf( e ), -vregs[ n ].getf( e ), vregs[ m ].getf( e ) ) );
                         else if ( 8 == ebytes )
                             for ( uint64_t e = 0; e < elements; e++ )
-                                vregs[ d ].setd( e, do_fsub( vregs[ d ].getd( e ), do_fmul( vregs[ n ].getd( e ), vregs[ m ].getd( e ) ) ) );
+                                vregs[ d ].setd( e, fp_muladd( vregs[ d ].getd( e ), -vregs[ n ].getd( e ), vregs[ m ].getd( e ) ) );
                         else
                             unhandled();
                     }
@@ -7864,9 +8131,9 @@ uint64_t Arm64::run( void )
                         for ( uint64_t e = 0; e < elements; e++ )
                         {
                             if ( 8 == ebytes )
-                                target.setd( e, do_fadd( vn.getd( e ), vm.getd( e ) ) );
+                                target.setd( e, fp_add( vn.getd( e ), vm.getd( e ) ) );
                             else if ( 4 == ebytes )
-                                target.setf( e, (float) do_fadd( vn.getf( e ), vm.getf( e ) ) );
+                                target.setf( e, fp_add( vn.getf( e ), vm.getf( e ) ) );
                             else
                                 unhandled();
                         }
@@ -7887,9 +8154,9 @@ uint64_t Arm64::run( void )
                         for ( uint64_t e = 0; e < elements; e++ )
                         {
                             if ( 8 == ebytes )
-                                target.setd( e, do_fadd( do_fmul( vn.getd( e ), vm.getd( e ) ), vd.getd( e ) ) );
+                                target.setd( e, fp_muladd( vd.getd( e ), vn.getd( e ), vm.getd( e ) ) );
                             else if ( 4 == ebytes )
-                                target.setf( e, (float) do_fadd( do_fmul( vn.getf( e ), vm.getf( e ) ), (double) vd.getf( e ) ) );
+                                target.setf( e, fp_muladd( vd.getf( e ), vn.getf( e ), vm.getf( e ) ) );
                             else
                                 unhandled();
                         }
@@ -8367,32 +8634,27 @@ uint64_t Arm64::run( void )
                     bool isFMAX = ( 0x12 == bits15_10 );
                     bool fpcr_ah = get_bit( fpcr, 1 );
                     bool useSecond = isFMAX && fpcr_ah;
-                    double nval = 0.0, mval = 0.0, result = 0.0;
-
+                    // plain FMAX (the default, AH=0) propagates NaNs, unlike FMAXNM. FPCR.AH=1 returns the second operand for NaNs and zeros
                     if ( 0 == ftype )
                     {
-                        nval = vregs[ n ].getf( 0 );
-                        mval = vregs[ m ].getf( 0 );
+                        float nval = vregs[ n ].getf( 0 );
+                        float mval = vregs[ m ].getf( 0 );
+                        if ( useSecond && ( ( 0.0f == nval && 0.0f == mval ) || isnan( nval ) || isnan( mval ) ) )
+                            vregs[ d ].setf( 0, mval );
+                        else
+                            vregs[ d ].setf( 0, isFMAX ? fp_max( nval, mval ) : fp_maxnm( nval, mval ) );
                     }
                     else if ( 1 == ftype )
                     {
-                        nval = vregs[ n ].getd( 0 );
-                        mval = vregs[ m ].getd( 0 );
+                        double nval = vregs[ n ].getd( 0 );
+                        double mval = vregs[ m ].getd( 0 );
+                        if ( useSecond && ( ( 0.0 == nval && 0.0 == mval ) || isnan( nval ) || isnan( mval ) ) )
+                            vregs[ d ].setd( 0, mval );
+                        else
+                            vregs[ d ].setd( 0, isFMAX ? fp_max( nval, mval ) : fp_maxnm( nval, mval ) );
                     }
                     else
                         unhandled();
-
-                    if ( useSecond && ( ( 0.0 == nval && 0.0 == mval ) || isnan( nval ) || isnan( mval ) ) )
-                        result = mval;
-                    else if ( isFMAX && !fpcr_ah && ( isnan( nval ) || isnan( mval ) ) )
-                        result = MY_NAN; // plain FMAX (the default, AH=0) propagates NaN, unlike FMAXNM
-                    else
-                        result = do_fmax( nval, mval );
-
-                    if ( 0 == ftype )
-                        vregs[ d ].setf( 0, (float) result );
-                    else
-                        vregs[ d ].setd( 0, result );
 
                     trace_vregs();
                 }
@@ -8402,32 +8664,27 @@ uint64_t Arm64::run( void )
                     bool isFMIN = ( 0x16 == bits15_10 );
                     bool fpcr_ah = get_bit( fpcr, 1 );
                     bool useSecond = isFMIN && fpcr_ah;
-                    double nval = 0.0, mval = 0.0, result = 0.0;
-
+                    // plain FMIN (the default, AH=0) propagates NaNs, unlike FMINNM. FPCR.AH=1 returns the second operand for NaNs and zeros
                     if ( 0 == ftype )
                     {
-                        nval = vregs[ n ].getf( 0 );
-                        mval = vregs[ m ].getf( 0 );
+                        float nval = vregs[ n ].getf( 0 );
+                        float mval = vregs[ m ].getf( 0 );
+                        if ( useSecond && ( ( 0.0f == nval && 0.0f == mval ) || isnan( nval ) || isnan( mval ) ) )
+                            vregs[ d ].setf( 0, mval );
+                        else
+                            vregs[ d ].setf( 0, isFMIN ? fp_min( nval, mval ) : fp_minnm( nval, mval ) );
                     }
                     else if ( 1 == ftype )
                     {
-                        nval = vregs[ n ].getd( 0 );
-                        mval = vregs[ m ].getd( 0 );
+                        double nval = vregs[ n ].getd( 0 );
+                        double mval = vregs[ m ].getd( 0 );
+                        if ( useSecond && ( ( 0.0 == nval && 0.0 == mval ) || isnan( nval ) || isnan( mval ) ) )
+                            vregs[ d ].setd( 0, mval );
+                        else
+                            vregs[ d ].setd( 0, isFMIN ? fp_min( nval, mval ) : fp_minnm( nval, mval ) );
                     }
                     else
                         unhandled();
-
-                    if ( useSecond && ( ( 0.0 == nval && 0.0 == mval ) || isnan( nval ) || isnan( mval ) ) )
-                        result = mval;
-                    else if ( isFMIN && !fpcr_ah && ( isnan( nval ) || isnan( mval ) ) )
-                        result = MY_NAN; // plain FMIN (the default, AH=0) propagates NaN, unlike FMINNM
-                    else
-                        result = do_fmin( nval, mval );
-
-                    if ( 0 == ftype )
-                        vregs[ d ].setf( 0, (float) result );
-                    else
-                        vregs[ d ].setd( 0, result );
 
                     trace_vregs();
                 }
@@ -8698,12 +8955,12 @@ uint64_t Arm64::run( void )
                     uint64_t m = opbits( 16, 5 );
                     if ( 0 == ftype ) // single-precision
                     {
-                        vregs[ d ].setf( 0, (float) do_fmul( vregs[ n ].getf( 0 ), vregs[ m ].getf( 0 ) ) );
+                        vregs[ d ].setf( 0, fp_mul( vregs[ n ].getf( 0 ), vregs[ m ].getf( 0 ) ) );
                         memset( vreg_ptr( d, 4 ), 0, 12 );
                     }
                     else if ( 1 == ftype ) // double-precision
                     {
-                        vregs[ d ].setd( 0, do_fmul( vregs[ n ].getd( 0 ), vregs[ m ].getd( 0 ) ) );
+                        vregs[ d ].setd( 0, fp_mul( vregs[ n ].getd( 0 ), vregs[ m ].getd( 0 ) ) );
                         memset( vreg_ptr( d, 8 ), 0, 8 );
                     }
                     else
@@ -8717,7 +8974,7 @@ uint64_t Arm64::run( void )
                     {
                         if ( 1 == opc ) // single to double
                         {
-                            vregs[ d ].setd( 0, (double) vregs[ n ].getf( 0 ) );
+                            vregs[ d ].setd( 0, fcvt_s_to_d( vregs[ n ].getf( 0 ) ) );
                             memset( vreg_ptr( d, 8 ), 0, 8 );
                         }
                         else
@@ -8727,7 +8984,7 @@ uint64_t Arm64::run( void )
                     {
                         if ( 0 == opc ) // double to single
                         {
-                            vregs[ d ].setf( 0, (float) vregs[ n ].getd( 0 ) );
+                            vregs[ d ].setf( 0, fcvt_d_to_s( vregs[ n ].getd( 0 ) ) );
                             memset( vreg_ptr( d, 4 ), 0, 12 );
                         }
                         else
@@ -8817,9 +9074,9 @@ uint64_t Arm64::run( void )
                 {
                     uint64_t m = opbits( 16, 5 );
                     if ( 0 == ftype ) // single-precision
-                        vregs[ d ].setf( 0, (float) do_fdiv( vregs[ n ].getf( 0 ), vregs[ m ].getf( 0 ) ) );
+                        vregs[ d ].setf( 0, fp_div( vregs[ n ].getf( 0 ), vregs[ m ].getf( 0 ) ) );
                     else if ( 1 == ftype ) // double-precision
-                        vregs[ d ].setd( 0, do_fdiv( vregs[ n ].getd( 0 ), vregs[ m ].getd( 0 ) ) );
+                        vregs[ d ].setd( 0, fp_div( vregs[ n ].getd( 0 ), vregs[ m ].getd( 0 ) ) );
                     else
                         unhandled();
                     trace_vregs();
@@ -8828,9 +9085,9 @@ uint64_t Arm64::run( void )
                 {
                     uint64_t m = opbits( 16, 5 );
                     if ( 0 == ftype ) // single-precision
-                        vregs[ d ].setf( 0, (float) do_fadd( vregs[ n ].getf( 0 ), vregs[ m ].getf( 0 ) ) );
+                        vregs[ d ].setf( 0, fp_add( vregs[ n ].getf( 0 ), vregs[ m ].getf( 0 ) ) );
                     else if ( 1 == ftype ) // double-precision
-                        vregs[ d ].setd( 0, do_fadd( vregs[ n ].getd( 0 ), vregs[ m ].getd( 0 ) ) );
+                        vregs[ d ].setd( 0, fp_add( vregs[ n ].getd( 0 ), vregs[ m ].getd( 0 ) ) );
                     else
                         unhandled();
                     trace_vregs();
@@ -8839,9 +9096,9 @@ uint64_t Arm64::run( void )
                 {
                     uint64_t m = opbits( 16, 5 );
                     if ( 0 == ftype ) // single-precision
-                        vregs[ d ].setf( 0, (float) do_fsub( vregs[ n ].getf( 0 ), vregs[ m ].getf( 0 ) ) );
+                        vregs[ d ].setf( 0, fp_sub( vregs[ n ].getf( 0 ), vregs[ m ].getf( 0 ) ) );
                     else if ( 1 == ftype ) // double-precision
-                        vregs[ d ].setd( 0, do_fsub( vregs[ n ].getd( 0 ), vregs[ m ].getd( 0 ) ) );
+                        vregs[ d ].setd( 0, fp_sub( vregs[ n ].getd( 0 ), vregs[ m ].getd( 0 ) ) );
                     else
                         unhandled();
                 }
@@ -8862,9 +9119,9 @@ uint64_t Arm64::run( void )
                 else if ( 0x70 == bits18_10 && bit21 && 0 == rmode ) // fsqrt s#, s#
                 {
                     if ( 0 == ftype )
-                        vregs[ d ].setf( 0, sqrtf( vregs[ n ].getf( 0 ) ) );
+                        vregs[ d ].setf( 0, fp_sqrt( vregs[ n ].getf( 0 ) ) );
                     else if ( 1 == ftype )
-                        vregs[ d ].setd( 0, sqrt( vregs[ n ].getd( 0 ) ) );
+                        vregs[ d ].setd( 0, fp_sqrt( vregs[ n ].getd( 0 ) ) );
                     else
                         unhandled();
                 }

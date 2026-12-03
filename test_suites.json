@@ -145,7 +145,7 @@
           "segments": [
             {
               "kind": "matrix",
-              "apps": "e_arm sieve_arm tttu_arm",
+              "apps": "e_arm sieve_arm tttu_arm tfpnan_arm",
               "compilers": [
                 ""
               ],

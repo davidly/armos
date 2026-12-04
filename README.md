@@ -33,10 +33,8 @@ ArmOS is a C++ app that can load and run standard/ELF Linux Arm64 binaries on ot
     djl_128.hxx     Helper class for 128-bit integer multiply and divide
     m.bat           builds a debug version of ArmOS on Windows
     mr.bat          builds a release version of ArmOS on Windows
-    ms.sh           builds a debug version of ArmOS on Linux
-    msr.sh          builds a release version of ArmOS on Linux
-    mmac.sh         builds a debug release on macOS
-    mrmac.sh        builds a release version on macOS
+    m.sh            builds a debug version on Linux or macOS
+    mr.sh           builds a release version on Linux or macOS
     runall.bat      runs all the tests on Windows. First copy test binaries from a Linux machine.
     runall.sh       runs all the tests on Linux and macOS. If not on Arm64, first copy test binaries.
     words.txt       used by test apps
@@ -143,7 +141,7 @@ bash build-macos.sh tatomic 2 # one test at -O2
 
 The toolchain produces static ARM64 Linux/glibc executables in `bin*` and `clangbin*`. It reuses checksum-verified Bootlin 2025.08 target headers/libraries and builds native macOS compiler tools from checksum-verified GNU sources. It does not run Linux compiler executables. Build work defaults to a temporary directory; pass `[work-directory [install-prefix]]` to the toolchain builder to override it. Set `JOBS` to control build parallelism. The installed toolchain defaults to `toolchains/aarch64-gcc-14.3.0-macos`; `ARMOS_TOOLCHAIN` overrides test builds. `CLANGXX` overrides `/opt/homebrew/opt/llvm/bin/clang++`. These builders install C/C++ support; Fortran and Rust are separate.
 
-Build the emulator with `bash mrmac.sh`, then run tests from the repository root, e.g. `./armos c_tests/bin2/tatomic` and `./armos c_tests/clangbin2/tatomic`. The existing `runall.sh` also runs Rust tests and compares with its historical baseline; compiler, libc, timing, and filesystem differences may require reviewing that comparison. `nantst` keeps IEEE floating-point behavior even at `-Ofast`. The Linux and macOS build paths append `-fno-fast-math` for this test; its `binfast`/`clangbinfast` baseline sections use the same IEEE expectations as `-O3`.
+Build the emulator with `./mr.sh`, then run tests from the repository root, e.g. `./armos c_tests/bin2/tatomic` and `./armos c_tests/clangbin2/tatomic`. The existing `runall.sh` also runs Rust tests and compares with its historical baseline; compiler, libc, timing, and filesystem differences may require reviewing that comparison. `nantst` keeps IEEE floating-point behavior even at `-Ofast`. The Linux and macOS build paths append `-fno-fast-math` for this test; its `binfast`/`clangbinfast` baseline sections use the same IEEE expectations as `-O3`.
 
 Local validation reports are kept in `c_tests/macos-validation/` and are not part of the source checkout. The December 1, 2026 run built all 520 C/C++ binaries, passed all four assembly tests, and passed all 490 automated C runs. The former Clang `wcsstr` failures were traced to vector `UMULL`/`UMULL2` storing products of 32-bit inputs in 32-bit lanes instead of their required 64-bit lanes, corrupting the alphabet buffer before the search. The widened stores are now correct.
 
@@ -280,3 +278,23 @@ execution separately from historical text comparisons, use `--no-compare`;
 tests. Run in an interactive terminal to include terminal-control tests.
 The default profile also includes Rust fixtures; Rust binaries installed
 from the WSL build are the same Linux ELF files used on Windows.
+
+## Host builds on Linux and macOS
+
+```sh
+./m.sh     # Debug: -O0 -g3, DEBUG defined, assertions enabled
+./mr.sh    # Release: -O3, NDEBUG defined
+```
+
+Both launchers work from any current directory and write the named emulator in
+the checkout. Linux links statically by default; use `STATIC=0` for dynamic
+linking. macOS uses the selected SDK and normal system linking. The shared
+`tools/build-host.sh` contains the platform and compiler selection.
+
+Set `CXX` to a compiler executable (for example `CXX=clang++ ./mr.sh`).
+`CPPFLAGS`, `CXXFLAGS`, `LDFLAGS`, and `LDLIBS` accept whitespace-separated
+flags; additional quoted compiler arguments may be passed to either launcher.
+Use `OUTPUT=/path/to/emulator` to choose another output, or
+`CXXFLAGS=-flto ./mr.sh` to enable link-time optimization. `--help` lists the
+interface. Old platform/compiler-specific host launchers have been removed;
+Windows batch files and guest cross-compilation scripts retain their own roles.

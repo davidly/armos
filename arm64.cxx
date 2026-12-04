@@ -6548,18 +6548,18 @@ uint64_t Arm64::run( void )
                     else if ( 0x6e == hi8 && ( 5 == bits23_21 || 1 == bits23_21 ) && 8 == bits20_17 && ( 0x32 == bits16_10 || 0x3e == bits16_10 ) ) // FMINNMV / FMAXNMV / FMINV / FMAXV S<d>, <Vn>.4S
                     {
                         bool isMin = ( 5 == bits23_21 );
-                        float ( * op )( float, float ) = fp_max<float>;
+                        float ( * reduction_op )( float, float ) = fp_max<float>;
                         if ( 0x32 == bits16_10 )
                         {
                             if ( isMin )
-                                op = fp_minnm<float>;
+                                reduction_op = fp_minnm<float>;
                             else
-                                op = fp_maxnm<float>;
+                                reduction_op = fp_maxnm<float>;
                         }
                         else if ( isMin )
-                            op = fp_min<float>;
+                            reduction_op = fp_min<float>;
 
-                        float result = fp_reduce4( op, vregs[ n ] );
+                        float result = fp_reduce4( reduction_op, vregs[ n ] );
                         zero_vreg( d );
                         vregs[ d ].setf( 0, result );
                     }

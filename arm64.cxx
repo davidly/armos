@@ -8995,8 +8995,22 @@ uint64_t Arm64::run( void )
 
                     trace_vregs();
                 }
-                else if ( ( 0x1e == hi8 ) && ( 0x10 == bits18_10 ) && ( 4 == bits21_19 ) ) // fmov
-                    vregs[ d ] = vregs[ n ];
+                else if ( ( 0x1e == hi8 ) && ( 0x10 == bits18_10 ) && ( 4 == bits21_19 ) ) // fmov (scalar)
+                {
+                    // Scalar writes clear the rest of the vector, including
+                    // self-moves used to prepare a vector reduction's tail.
+                    vec16_t target;
+                    if ( 3 == ftype )
+                        target.set16( 0, vregs[ n ].get16( 0 ) );
+                    else if ( 0 == ftype )
+                        target.set32( 0, vregs[ n ].get32( 0 ) );
+                    else if ( 1 == ftype )
+                        target.set64( 0, vregs[ n ].get64( 0 ) );
+                    else
+                        unhandled();
+                    vregs[ d ] = target;
+                    trace_vregs();
+                }
                 else if ( ( 0x1e == hi8 ) && ( 8 == ( bits18_10 & 0x3f ) ) && ( bit21 ) ) // fcmp and fcmpe (no signaling yet)
                 {
                     uint64_t m = opbits( 16, 5 );

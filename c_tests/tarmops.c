@@ -1,4 +1,4 @@
-// Regression tests for scalar rounding, pairwise min/max, and unsigned widening multiply.
+// Regression tests for scalar moves/rounding, pairwise min/max, and unsigned widening multiply.
 // Inputs and expected floating results are bit patterns so -Ofast cannot change the oracle.
 #include <stdint.h>
 #include <stdio.h>
@@ -324,8 +324,52 @@ template <class T, class Wide> static void test_umull( const char * name,
     }
 }
 
+// Scalar FMOV clears the unused vector lanes, even when source == destination.
+// GCC uses an S-register self-move before a vector tail reduction in -Ofast mm.
+#define FMOV_SCALAR( OPCODE ) \
+    asm volatile( "ldr q0, [%0]\n\tldr q1, [%0]\n\t" \
+                  ".inst %c2\n\tstr q0, [%1]" \
+                  : : "r"( input ), "r"( actual ), "i"( OPCODE ) : "v0", "v1", "memory" )
+
+static void test_scalar_fmov()
+{
+    const uint64_t patterns[] = {
+        0, UINT64_MAX, UINT64_C(0x8000000080008000),
+        UINT64_C(0x7ff800007fc07e01), UINT64_C(0x7ff000007f807c01),
+        UINT64_C(0x3ff000003f803c00), UINT64_C(0x0123456789abcdef),
+        UINT64_C(0xfedcba9876543210)
+    };
+    for ( unsigned width = 2; width <= 8; width *= 2 )
+        for ( unsigned pattern = 0; pattern < sizeof(patterns)/sizeof(*patterns); pattern++ )
+            for ( unsigned alias = 0; alias < 2; alias++ )
+            {
+                uint64_t input[2] = { patterns[pattern], UINT64_C(0x8877665544332211) };
+                uint64_t actual[2], expected[2] = { 0, 0 };
+                memcpy( expected, input, width );
+                // Raw encodings let the half-precision move be tested with the
+                // suite's ARMv8-A assembler settings as well as on native M3.
+                if ( width == 2 )
+                {
+                    if ( alias ) { FMOV_SCALAR( 0x1ee04000 ); }
+                    else { FMOV_SCALAR( 0x1ee04020 ); }
+                }
+                else if ( width == 4 )
+                {
+                    if ( alias ) { FMOV_SCALAR( 0x1e204000 ); }
+                    else { FMOV_SCALAR( 0x1e204020 ); }
+                }
+                else
+                {
+                    if ( alias ) { FMOV_SCALAR( 0x1e604000 ); }
+                    else { FMOV_SCALAR( 0x1e604020 ); }
+                }
+                check( "scalar fmov", actual, expected );
+            }
+}
+
 int main()
 {
+    test_scalar_fmov();
     test_round();
     test_convert();
     test_pair<int8_t>( "sminp 8b", sminp_8b, 8, true );

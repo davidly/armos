@@ -72559,6 +72559,26 @@ ID  NAME               DATATYPE         VALUE
 31  AT_EXECFN          string address   0x49b70d  "/Users/david/OneDrive/armos/c_tests/clangbinfast/taux"
 15  AT_PLATFORM        string address   0x49b743  "aarch64"
 0   AT_NULL            terminator       0x0
+c_tests/bin0/tarmops
+ARM instruction regression: 1232 checks passed
+c_tests/clangbin0/tarmops
+ARM instruction regression: 1232 checks passed
+c_tests/bin1/tarmops
+ARM instruction regression: 1232 checks passed
+c_tests/clangbin1/tarmops
+ARM instruction regression: 1232 checks passed
+c_tests/bin2/tarmops
+ARM instruction regression: 1232 checks passed
+c_tests/clangbin2/tarmops
+ARM instruction regression: 1232 checks passed
+c_tests/bin3/tarmops
+ARM instruction regression: 1232 checks passed
+c_tests/clangbin3/tarmops
+ARM instruction regression: 1232 checks passed
+c_tests/binfast/tarmops
+ARM instruction regression: 1232 checks passed
+c_tests/clangbinfast/tarmops
+ARM instruction regression: 1232 checks passed
 c_tests/e_arm
 271828182845904523536028747135266249775724709369995957496696762772407663035354759457138217852516642742746639193200305992181741359662904357290033429526059563073813232862794349076323382988075319
 done
@@ -72569,6 +72589,8 @@ starting
 1794 microseconds (-6)
 1 iterations
 6493 moves
+c_tests/tfpnan_arm
+fp nan propagation: 122 checks passed
 c_tests/bin0/an david lee
 a delve id
 a delved i

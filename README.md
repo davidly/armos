@@ -310,20 +310,30 @@ Use `OUTPUT=/path/to/emulator` to choose another output, or
 interface. Old platform/compiler-specific host launchers have been removed;
 Windows batch files and guest cross-compilation scripts retain their own roles.
 
-macOS and Windows compare against `baseline_runall_test.txt.gz`; Linux uses
-`baseline_runall_test_linux.txt.gz`. The macOS Clang fixtures record Homebrew
-Clang 17.0.3, while Linux uses Ubuntu Clang 21.1.8. Their compiler-dependent
-outputs require separate references; both fixture sets were checked against QEMU.
-The Linux compiler-sensitive `ttypes` and fast-math `td` references use fresh
-builds with GCC 14.3.0 and Ubuntu Clang 21.1.8. Every updated static binary must
-produce identical full output in QEMU and the emulator before its reference is
-accepted. Generate these references with the Linux builder and verify compiler
-versions in the ELF `.comment` section. The Rust fixtures record rustc 1.82.0.
-`ttypes` intentionally causes signed overflow (including negating INT32_MIN),
-so totals depend on the compiler and optimization level; `td` varies slightly
-under `-Ofast`. These references are specific to those builds. Raw outputs remain
-intact; rebuilding with another compiler can require an independently validated
-reference. The narrow Rust f32 `acos` comparison survives whitespace removal.
+All hosts use `baseline_runall_test.txt.gz` for common output. The runner reads
+compiler identity from each sensitive guest binary's ELF `.comment` section and
+selects per-test references from `baseline_compilers.json.gz`; it does not query
+the host compiler or select by host OS. Mixed guest compiler versions are supported.
+GCC 14.3.0, Homebrew Clang 17.0.3, and Ubuntu Clang 21.1.8 (6ubuntu1) are currently
+validated for the `ttypes` matrix and Clang fast-math `td`. Only five output blocks
+need Clang-specific alternatives; the rest share the common reference.
+
+References correspond to the standard ARM C build options in `tools/build-tests.py`
+and each test's optimization level. ELF metadata does not encode all build flags;
+custom flags may require new validated references. The JSON report records detected
+compiler identities, optimization levels, and guest binary SHA256 hashes. The
+compressed JSON manifest records hashes of the QEMU-validated artifacts. Missing,
+ambiguous, or unknown compiler metadata fails comparison explicitly. Adding a
+version requires checking the same binaries' full output independently (for example
+with QEMU), then adding their compiler entry and any necessary output alternative.
+A null alternative shares the common block. Do not regenerate references from
+emulator output without independent verification.
+
+`ttypes` deliberately invokes signed overflow, so its totals depend on compiler and
+optimization; `td` also varies under `-Ofast`. Compiler-selected references compare
+these numeric results exactly, without the old `ttypes` exemptions. Raw transcripts
+remain intact. The narrow Rust f32 `acos` comparison is unchanged; the current Rust
+fixtures record rustc 1.82.0.
 
 `tests/test_vector_reverse.py` checks REV16/REV32/REV64 element reversal and
 `tests/test_uqxtn.py` checks unsigned narrowing, preserved lower lanes, aliases,

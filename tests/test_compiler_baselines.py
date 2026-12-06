@@ -95,6 +95,22 @@ class CompilerReferences(unittest.TestCase):
             # Real numeric changes must remain visible after selecting a reference.
             self.assertNotEqual(actual, actual.replace('new result', 'wrong result'))
 
+    def test_windows_clang_uses_same_release_reference(self):
+        output, cases, _, reference = self.fixture()
+        self.binary('guests/b', ['clang version 21.1.8'])
+        actual, identities = m.compiler_reference(self.root, output, reference, cases)
+        self.assertEqual(actual, reference.replace('guests/b\nold result', 'guests/b\nnew result'))
+        self.assertEqual(identities[1]['compiler'], 'clang version 21.1.8')
+        self.assertEqual(identities[1]['reference_compiler'], 'Ubuntu clang version 21.1.8 (6ubuntu1)')
+
+    def test_nearest_version_stays_within_the_same_family_and_major(self):
+        versions = ['GCC 14.3.0', 'GCC 14.0.0', 'GCC 15.2.0', 'clang version 14.2.3']
+        self.assertEqual(m.closest_compiler('GCC 14.2.3', versions), 'GCC 14.3.0')
+        self.assertIsNone(m.closest_compiler('GCC 16.0.0', versions))
+        tied = ['Homebrew clang version 21.1.8', 'Ubuntu clang version 21.1.8']
+        self.assertIsNone(m.closest_compiler('clang version 21.1.8', tied))
+        self.assertEqual(m.closest_compiler('Ubuntu clang version 21.1.9', tied), tied[1])
+
     def test_unknown_compiler_does_not_fall_back_to_common_reference(self):
         output, cases, manifest, reference = self.fixture()
         self.binary('guests/a', ['Homebrew clang version 99.0.0'])

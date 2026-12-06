@@ -321,9 +321,11 @@ need Clang-specific alternatives; the rest share the common reference.
 References correspond to the standard ARM C build options in `tools/build-tests.py`
 and each test's optimization level. ELF metadata does not encode all build flags;
 custom flags may require new validated references. The JSON report records detected
-compiler identities, optimization levels, and guest binary SHA256 hashes. The
-compressed JSON manifest records hashes of the QEMU-validated artifacts. Missing,
-ambiguous, or unknown compiler metadata fails comparison explicitly. Adding a
+compiler identities, selected reference compilers, optimization levels, and guest
+binary SHA256 hashes. The runner prefers the exact compiler tag, then the uniquely
+closest version in the same compiler family and major release. A fallback uses the
+same strict output comparison. Missing or ambiguous matches fail explicitly.
+The compressed manifest records the QEMU-validated artifact hashes. Adding a
 version requires checking the same binaries' full output independently (for example
 with QEMU), then adding their compiler entry and any necessary output alternative.
 A null alternative shares the common block. Do not regenerate references from

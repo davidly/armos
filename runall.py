@@ -320,6 +320,37 @@ def elf_compiler(path):
     raise ValueError('Missing or ambiguous guest compiler version: ' + str(path))
 
 
+def closest_compiler(identity, references):
+    """Prefer the exact producer, then a unique nearby release in its compiler family."""
+    if identity in references:
+        return identity
+
+    def version(tag):
+        match = re.match(r'^(GCC |.*?clang version )(\d+)\.(\d+)(?:\.(\d+))?\b', tag)
+        if not match:
+            return None
+        producer, major, minor, patch = match.groups()
+        family = 'GCC' if producer == 'GCC ' else 'Clang'
+        return family, (int(major), int(minor), int(patch or 0)), producer
+
+    actual = version(identity)
+    if actual is None:
+        return None
+    family, release, producer = actual
+    ranked = []
+    for tag in references:
+        candidate = version(tag)
+        if candidate is None or candidate[0] != family or candidate[1][0] != release[0]:
+            continue
+        _, candidate_release, candidate_producer = candidate
+        distance = tuple(abs(a - b) for a, b in zip(release, candidate_release))
+        ranked.append((distance, candidate_producer != producer, tag))
+    ranked.sort()
+    if ranked and (len(ranked) == 1 or ranked[0][:2] != ranked[1][:2]):
+        return ranked[0][2]
+    return None
+
+
 def compiler_reference(root, output, reference, cases):
     """Overlay only verified compiler-sensitive cases on the shared reference."""
     manifest_name = output.get('compiler_references')
@@ -336,11 +367,12 @@ def compiler_reference(root, output, reference, cases):
         if case.opt != entry['optimization']:
             raise ValueError('Compiler reference optimization mismatch: ' + binary)
         identity = elf_compiler(root / binary)
-        if identity not in entry['compilers']:
+        selected = closest_compiler(identity, entry['compilers'])
+        if selected is None:
             raise ValueError('No validated compiler reference for %s: %s (-O%s). '
                              'Verify its output independently before adding a reference.' %
                              (binary, identity, case.opt))
-        choice = entry['compilers'][identity]
+        choice = entry['compilers'][selected]
         label = step.label + '\n'
         start = reference.find(label)
         if start < 0 or (start and reference[start - 1] != '\n') or reference.count(label) != 1:
@@ -350,7 +382,8 @@ def compiler_reference(root, output, reference, cases):
         replacement = choice['output']
         if replacement is not None:
             reference = reference[:start + len(label)] + replacement + reference[end:]
-        identities.append({'binary': binary, 'compiler': identity, 'optimization': case.opt,
+        identities.append({'binary': binary, 'compiler': identity, 'reference_compiler': selected,
+                           'optimization': case.opt,
                            'sha256': hashlib.sha256((root / binary).read_bytes()).hexdigest()})
     return reference, identities
 
@@ -810,7 +843,10 @@ def main(argv=None, root=None):
                             print('Baseline comparison failed: ' + str(error))
                             continue
                         if compilers:
-                            print('Compiler references: ' + ', '.join(sorted({c['compiler'] for c in compilers})))
+                            print('Compiler references: ' + ', '.join(sorted({
+                                c['compiler'] if c['compiler'] == c['reference_compiler']
+                                else c['compiler'] + ' -> ' + c['reference_compiler'] for c in compilers
+                            })))
                         actual_text = transcript.replace(root.as_posix() + '/', '<checkout>/')
                         whitespace = output.get('whitespace', 'exact')
                         ignore_lines = output.get('ignore_lines', [])

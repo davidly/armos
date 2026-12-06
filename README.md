@@ -309,3 +309,13 @@ Use `OUTPUT=/path/to/emulator` to choose another output, or
 `CXXFLAGS=-flto ./mr.sh` to enable link-time optimization. `--help` lists the
 interface. Old platform/compiler-specific host launchers have been removed;
 Windows batch files and guest cross-compilation scripts retain their own roles.
+
+The Linux `ttypes`, fast-math `td`, and Rust `real` references were audited by
+running the same static binaries in QEMU and the emulator and requiring identical
+full output. The validated C fixtures record GCC 14.3.0 / Clang 17.0.3 in their
+ELF comments; the Rust fixtures record rustc 1.82.0. `ttypes` intentionally causes
+signed overflow (including negating INT32_MIN), so totals depend on the compiler
+and optimization level; `td` also varies slightly under `-Ofast`. These references
+are for the validated fixtures, not a promise of identical results across compiler
+versions. Raw outputs remain intact. The existing, narrowly scoped Rust f32 `acos`
+comparison also works after whitespace removal; other numeric checks are unchanged.

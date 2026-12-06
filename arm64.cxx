@@ -2553,7 +2553,7 @@ void Arm64::trace_state()
             {
                 uint64_t imm5 = opbits( 16, 5 );
                 uint64_t size = lowest_set_bit_nz( imm5 & 0xf );
-                uint64_t index = get_bits( imm5, size + 1, size + 2 ); // imm5:<4:size+1>
+                uint64_t index = get_bits( imm5, size + 1, 4 - size ); // imm5:<4:size+1>
                 const char * pT = ( imm5 & 1 ) ? "B" : ( imm5 & 2 ) ? "H" : ( imm5 & 4 ) ? "S" : "D";
                 tracer.Trace( "dup %s%llu, v%llu.%s[%llu]\n", pT, d, n, pT, index );
             }
@@ -7118,7 +7118,7 @@ uint64_t Arm64::run( void )
                 {
                     uint64_t imm5 = opbits( 16, 5 );
                     uint64_t size = lowest_set_bit_nz( imm5 & 0xf );
-                    uint64_t index = get_bits( imm5, size + 1, size + 2 ); // imm5:<4:size+1>
+                    uint64_t index = get_bits( imm5, size + 1, 4 - size ); // imm5:<4:size+1>
                     uint64_t esize = 8ull << size;
                     uint64_t ebytes = esize / 8;
                     vec16_t target;

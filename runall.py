@@ -271,7 +271,7 @@ RUNTIME_FIELDS = tuple((re.compile(pattern), replacement) for pattern, replaceme
 
 # Only deployment-specific prefixes are removed; guest-relative filenames remain
 # significant (including the executable named in AT_EXECFN).
-CHECKOUT_PREFIX = re.compile(r'/(?:Users|home)/[^/\s"\']+/(?:OneDrive|github)/(?:armos|rvos|sparcos|m68|x64os)/')
+CHECKOUT_PREFIX = re.compile(r'/github/armos/|/(?:Users|home)/[^/\s"\']+/(?:OneDrive|github)/(?:armos|rvos|sparcos|m68|x64os)/')
 TYPE_NAME = r'(?:u?int(?:8|16|32|64|128)|float|double|ldouble)'
 TYPE_SUMS = re.compile(r'(cast|overflow):types(' + TYPE_NAME + r')\+(' + TYPE_NAME +
                        r'),size(\d+),sumA([^,]+),sumB([^,]+),sumC([^,]+)')
@@ -725,7 +725,7 @@ def main(argv=None, root=None):
                         opener = gzip.open if baseline.suffix == '.gz' else open
                         with opener(baseline, 'rt', encoding='utf-8', errors='replace') as reference:
                             reference_text = reference.read()
-                        actual_text = transcript.replace(root.as_posix() + '/', '<checkout>/') if linux_baseline else transcript
+                        actual_text = transcript.replace(root.as_posix() + '/', '<checkout>/')
                         whitespace = output.get('whitespace', 'exact')
                         ignore_lines = output.get('ignore_lines', [])
                         normalization = dict(runtime_fields=True, ignore_blank_lines=output.get('ignore_blank_lines', False))

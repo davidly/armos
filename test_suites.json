@@ -184,8 +184,10 @@
       "outputs": [
         {
           "path": "runall_test.txt",
-          "baseline": "baseline_runall_test.txt",
-          "linux_baseline": "baseline_runall_test_linux.txt.gz",
+          "baseline": "baseline_runall_test.txt.gz",
+          "ignore_lines": [
+            "\\s*getrusage user time in ms: [1-9][0-9]*, system time 0"
+          ],
           "suites": [
             "c",
             "assembly",

@@ -315,8 +315,9 @@ compiler identity from each sensitive guest binary's ELF `.comment` section and
 selects per-test references from `baseline_compilers.json.gz`; it does not query
 the host compiler or select by host OS. Mixed guest compiler versions are supported.
 GCC 14.3.0, Homebrew Clang 17.0.3, and Ubuntu Clang 21.1.8 (6ubuntu1) are currently
-validated for the `ttypes` matrix and Clang fast-math `td`. Only five output blocks
-need Clang-specific alternatives; the rest share the common reference.
+validated, as are Debian GCC 12.2.0 and Clang 14.0.6 (verified by running natively on
+ARM64 Linux), for the `ttypes` matrix and Clang fast-math `td`. Output blocks that differ
+get compiler-specific alternatives; the rest share the common reference.
 
 References correspond to the standard ARM C build options in `tools/build-tests.py`
 and each test's optimization level. ELF metadata does not encode all build flags;

@@ -6167,7 +6167,11 @@ uint64_t Arm64::run( void )
                         uint64_t containers = datasize / csize;
                         vec16_t target;
                         for ( uint64_t c = 0; c < containers; c++ )
-                            target.set32( c, flip_endian32( vregs[ n ].get32( c ) ) );
+                        {
+                            uint32_t value = vregs[ n ].get32( c );
+                            // Reverse elements inside each word, preserving bytes inside a halfword.
+                            target.set32( c, size ? ( value << 16 ) | ( value >> 16 ) : flip_endian32( value ) );
+                        }
                         vregs[ d ] = target;
                     }
                     else if ( 0 == bits20_17 && 0x22 == bits16_10 ) // CMGE <Vd>.<T>, <Vn>.<T>, #0
@@ -6272,51 +6276,28 @@ uint64_t Arm64::run( void )
                         }
                         vregs[ d ] = target;
                     }
-                    else if ( 1 == bits20_16 && 0x12 == bits15_10 ) // UQXTN{2} <Vd>.<Tb>, <Vn>.<Ta>
+                    else if ( 1 == bits20_16 && 0x12 == bits15_10 ) // UQXTN{2}: unsigned saturated narrowing
                     {
-                        datasize = 64;
-                        elements = datasize / esize;
-                        vec16_t target;
+                        if ( size > 2 )
+                            unhandled();
+                        elements = 64 / esize;
+                        vec16_t target = Q ? vregs[ d ] : vec16_t();
+                        const uint64_t limit = ( UINT64_C( 1 ) << esize ) - 1;
                         for ( uint64_t e = 0; e < elements; e++ )
                         {
+                            uint64_t value = ( 1 == ebytes ) ? vregs[ n ].get16( e ) :
+                                             ( 2 == ebytes ) ? vregs[ n ].get32( e ) : vregs[ n ].get64( e );
+                            bool saturated = value > limit;
+                            uint64_t narrowed = saturated ? limit : value;
+                            uint64_t lane = e + ( Q ? elements : 0 );
                             if ( 1 == ebytes )
-                            {
-                                uint16_t ui16 = vregs[ n ].get16( e );
-                                uint8_t ui8 = ( ui16 > UINT8_MAX ) ? UINT8_MAX : (uint8_t) ui16;
-                                if ( Q )
-                                    target.set8( 8 + e, ui8 );
-                                else
-                                {
-                                    target.set8( e, ui8 );
-                                    target.set8( 8 + e, 0 );
-                                }
-                            }
+                                target.set8( lane, (uint8_t) narrowed );
                             else if ( 2 == ebytes )
-                            {
-                                uint32_t ui32 = vregs[ n ].get32( e );
-                                uint16_t ui16 = ( ui32 > UINT16_MAX ) ? UINT16_MAX : (uint16_t) ui32;
-                                if ( Q )
-                                    target.set16( 4 + e, ui16 );
-                                else
-                                {
-                                    target.set16( e, ui16 );
-                                    target.set16( 4 + e, 0 );
-                                }
-                            }
-                            else if ( 4 == ebytes )
-                            {
-                                uint64_t ui64 = vregs[ n ].get64( e );
-                                uint32_t ui32 = ( ui64 > UINT32_MAX ) ? UINT32_MAX : (uint32_t) ui64;
-                                if ( Q )
-                                    target.set32( 2 + e, ui32 );
-                                else
-                                {
-                                    target.set32( e, ui32 );
-                                    target.set32( 2 + e, 0 );
-                                }
-                            }
+                                target.set16( lane, (uint16_t) narrowed );
                             else
-                                unhandled();
+                                target.set32( lane, (uint32_t) narrowed );
+                            if ( saturated )
+                                fpsr |= UINT64_C( 1 ) << 27; // cumulative saturation (QC)
                         }
                         vregs[ d ] = target;
                     }

@@ -310,12 +310,17 @@ Use `OUTPUT=/path/to/emulator` to choose another output, or
 interface. Old platform/compiler-specific host launchers have been removed;
 Windows batch files and guest cross-compilation scripts retain their own roles.
 
-The Linux `ttypes`, fast-math `td`, and Rust `real` references were audited by
-running the same static binaries in QEMU and the emulator and requiring identical
-full output. The validated C fixtures record GCC 14.3.0 / Clang 17.0.3 in their
-ELF comments; the Rust fixtures record rustc 1.82.0. `ttypes` intentionally causes
-signed overflow (including negating INT32_MIN), so totals depend on the compiler
-and optimization level; `td` also varies slightly under `-Ofast`. These references
-are for the validated fixtures, not a promise of identical results across compiler
-versions. Raw outputs remain intact. The existing, narrowly scoped Rust f32 `acos`
-comparison also works after whitespace removal; other numeric checks are unchanged.
+The Linux compiler-sensitive `ttypes` and fast-math `td` references use fresh
+builds with GCC 14.3.0 and Ubuntu Clang 21.1.8. Every updated static binary must
+produce identical full output in QEMU and the emulator before its reference is
+accepted. Generate these references with the Linux builder and verify compiler
+versions in the ELF `.comment` section. The Rust fixtures record rustc 1.82.0.
+`ttypes` intentionally causes signed overflow (including negating INT32_MIN),
+so totals depend on the compiler and optimization level; `td` varies slightly
+under `-Ofast`. These references are specific to those builds. Raw outputs remain
+intact; rebuilding with another compiler can require an independently validated
+reference. The narrow Rust f32 `acos` comparison survives whitespace removal.
+
+`tests/test_vector_reverse.py` checks REV16/REV32/REV64 element reversal and
+`tests/test_uqxtn.py` checks unsigned narrowing, preserved lower lanes, aliases,
+upper-lane clearing, and sticky FPSR.QC. Both include QEMU and trace coverage.

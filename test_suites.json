@@ -185,6 +185,7 @@
         {
           "path": "runall_test.txt",
           "baseline": "baseline_runall_test.txt.gz",
+          "linux_baseline": "baseline_runall_test_linux.txt.gz",
           "ignore_lines": [
             "\\s*getrusage user time in ms: [1-9][0-9]*, system time 0"
           ],

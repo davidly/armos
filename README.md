@@ -310,8 +310,11 @@ Use `OUTPUT=/path/to/emulator` to choose another output, or
 interface. Old platform/compiler-specific host launchers have been removed;
 Windows batch files and guest cross-compilation scripts retain their own roles.
 
-Windows, Linux, and macOS compare against `baseline_runall_test.txt.gz`.
-The compiler-sensitive `ttypes` and fast-math `td` references use fresh
+macOS and Windows compare against `baseline_runall_test.txt.gz`; Linux uses
+`baseline_runall_test_linux.txt.gz`. The macOS Clang fixtures record Homebrew
+Clang 17.0.3, while Linux uses Ubuntu Clang 21.1.8. Their compiler-dependent
+outputs require separate references; both fixture sets were checked against QEMU.
+The Linux compiler-sensitive `ttypes` and fast-math `td` references use fresh
 builds with GCC 14.3.0 and Ubuntu Clang 21.1.8. Every updated static binary must
 produce identical full output in QEMU and the emulator before its reference is
 accepted. Generate these references with the Linux builder and verify compiler

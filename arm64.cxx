@@ -1601,6 +1601,18 @@ void Arm64::trace_state()
                     const char * pT = ( Q && sz ) ? "2D" : ( !Q && !sz ) ? "2S" : ( Q && !sz ) ? "4S" : "?";
                     tracer.Trace( "fmul v%llu.%s, v%llu.%s, v%llu.%c[%llu]\n", d, pT, n, pT, m, sz ? 'D' : 'S', index );
                 }
+                else if ( 0x7f != hi8 && ( immh & 0xc ) && ( 0xe == opcode || 0xf == opcode ) && bit11 == ( 0xf == opcode ) && bit10 )
+                {
+                    // SCVTF / UCVTF <Vd>.<T>, <Vn>.<T>, #<fbits>    ;    FCVTZS / FCVTZU <Vd>.<T>, <Vn>.<T>, #<fbits>
+                    uint64_t n = opbits( 5, 5 );
+                    uint64_t immb = opbits( 16, 3 );
+                    uint64_t esize = ( immh & 0x8 ) ? 64 : 32;
+                    uint64_t fbits = ( esize * 2 ) - ( ( immh << 3 ) | immb );
+                    const char * pT = ( 64 == esize ) ? ( Q ? "2d" : "reserved" ) : ( Q ? "4s" : "2s" );
+                    bool is_unsigned = ( 0x2f == hi8 || 0x6f == hi8 );
+                    const char * name = ( 0xe == opcode ) ? ( is_unsigned ? "ucvtf" : "scvtf" ) : ( is_unsigned ? "fcvtzu" : "fcvtzs" );
+                    tracer.Trace( "%s v%llu.%s, v%llu.%s, #%llu\n", name, d, pT, n, pT, fbits );
+                }
                 else
                     unhandled();
             }
@@ -2391,6 +2403,8 @@ void Arm64::trace_state()
             }
             else if ( bit21 && ( 0x1b == bits15_10 || 0x19 == bits15_10 ) ) // UMIN <Vd>.<T>, <Vn>.<T>, <Vm>.<T>    ;    UMAX <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
                 tracer.Trace( "%s v%llu.%s, v%llu.%s, v%llu.%s\n", ( 0x1b == bits15_10 ) ? "umin" : "umax", d, pT, n, pT, m, pT );
+            else if ( bit21 && ( 0x1d == bits15_10 || 0x1f == bits15_10 ) ) // UABD <Vd>.<T>, <Vn>.<T>, <Vm>.<T>    ;    UABA <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
+                tracer.Trace( "%s v%llu.%s, v%llu.%s, v%llu.%s\n", ( 0x1d == bits15_10 ) ? "uabd" : "uaba", d, pT, n, pT, m, pT );
             else if ( bit21 && 8 == bits20_17 && ( 0x6a == bits16_10 || 0x2a == bits16_10 ) ) // UMINV <V><d>, <Vn>.<T>    ;    UMAXV <V><d>, <Vn>.<T>
             {
                 char v = ( 0 == size ) ? 'b' : ( 1 == size ) ? 'h' : ( 2 == size ) ? 's' : '?';
@@ -2852,6 +2866,13 @@ void Arm64::trace_state()
                 uint64_t size = opbits( 22, 2 );
                 const char * pT = get_ld1_vector_T( size, Q );
                 tracer.Trace( "%s v%llu.%s, v%llu.%s, v%llu.%s\n", ( 0x19 == bits15_10 ) ? "smax" : "smin", d, pT, n, pT, m, pT );
+            }
+            else if ( bit21 && ( 0x1d == bits15_10 || 0x1f == bits15_10 ) ) // SABD <Vd>.<T>, <Vn>.<T>, <Vm>.<T>    ;    SABA <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
+            {
+                uint64_t m = opbits( 16, 5 );
+                uint64_t size = opbits( 22, 2 );
+                const char * pT = get_ld1_vector_T( size, Q );
+                tracer.Trace( "%s v%llu.%s, v%llu.%s, v%llu.%s\n", ( 0x1d == bits15_10 ) ? "sabd" : "saba", d, pT, n, pT, m, pT );
             }
             else if ( bit23 && bit21 && 0x35 == bits15_10 ) // FSUB <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
             {
@@ -3988,6 +4009,45 @@ double do_fmax( double a, double b )
 
     return get_max( a, b );
 } //do_fmax
+
+// SABD / UABD / SABA / UABA: per-element absolute difference of Vn and Vm, optionally accumulated into Vd.
+// Results wrap modulo the element size, as on hardware. Returns false for the reserved 64-bit element size.
+
+template <class T> static T abs_diff( T a, T b )
+{
+    return ( a > b ) ? (T) ( a - b ) : (T) ( b - a );
+} //abs_diff
+
+static bool vector_abd( vec16_t & vd, vec16_t & vn, vec16_t & vm, uint64_t size, uint64_t datasize, bool is_signed, bool accumulate )
+{
+    if ( size > 2 )
+        return false;
+
+    uint64_t elements = datasize / ( 8ull << size );
+    vec16_t target;
+
+    for ( uint64_t e = 0; e < elements; e++ )
+    {
+        if ( 0 == size )
+        {
+            uint8_t diff = is_signed ? (uint8_t) abs_diff( (int8_t) vn.get8( e ), (int8_t) vm.get8( e ) ) : abs_diff( vn.get8( e ), vm.get8( e ) );
+            target.set8( e, (uint8_t) ( diff + ( accumulate ? vd.get8( e ) : 0 ) ) );
+        }
+        else if ( 1 == size )
+        {
+            uint16_t diff = is_signed ? (uint16_t) abs_diff( (int16_t) vn.get16( e ), (int16_t) vm.get16( e ) ) : abs_diff( vn.get16( e ), vm.get16( e ) );
+            target.set16( e, (uint16_t) ( diff + ( accumulate ? vd.get16( e ) : 0 ) ) );
+        }
+        else
+        {
+            uint32_t diff = is_signed ? (uint32_t) abs_diff( (int32_t) vn.get32( e ), (int32_t) vm.get32( e ) ) : abs_diff( vn.get32( e ), vm.get32( e ) );
+            target.set32( e, (uint32_t) ( diff + ( accumulate ? vd.get32( e ) : 0 ) ) );
+        }
+    }
+
+    vd = target; // upper 64 bits are zeroed for the 64-bit forms
+    return true;
+} //vector_abd
 
 // Arm64 arithmetic with NaN propagation for float and double. NaNs are resolved before any host math so
 // single-precision NaNs never go through a float -> double conversion. For other values, single precision
@@ -5156,6 +5216,43 @@ uint64_t Arm64::run( void )
                         }
                         else
                             unhandled();
+                    }
+                    else if ( 0x7f != hi8 && ( immh & 0xc ) && ( 0xe == opcode || 0xf == opcode ) && bit11 == ( 0xf == opcode ) && bit10 )
+                    {
+                        // SCVTF / UCVTF <Vd>.<T>, <Vn>.<T>, #<fbits>    ;    FCVTZS / FCVTZU <Vd>.<T>, <Vn>.<T>, #<fbits>
+                        uint64_t n = opbits( 5, 5 );
+                        uint64_t immb = opbits( 16, 3 );
+                        uint64_t esize = ( immh & 0x8 ) ? 64 : 32;
+                        if ( 64 == esize && !Q )
+                            unhandled(); // 1D is reserved
+                        uint64_t fbits = ( esize * 2 ) - ( ( immh << 3 ) | immb );
+                        uint64_t elements = ( 64ull << Q ) / esize;
+                        bool is_unsigned = ( 0x2f == hi8 || 0x6f == hi8 );
+                        bool to_fp = ( 0xe == opcode );
+                        vec16_t target;
+
+                        for ( uint64_t e = 0; e < elements; e++ )
+                        {
+                            if ( 32 == esize )
+                            {
+                                if ( to_fp ) // the int32 -> double step is exact, so there is only one rounding, to float
+                                    target.setf( e, (float) ldexp( is_unsigned ? (double) vregs[ n ].get32( e ) : (double) (int32_t) vregs[ n ].get32( e ), - (int) fbits ) );
+                                else if ( is_unsigned )
+                                    target.set32( e, round_int_from_double<uint32_t>( vregs[ n ].getf( e ), fbits, FPRounding_ZERO ) );
+                                else
+                                    target.set32( e, (uint32_t) round_int_from_double<int32_t>( vregs[ n ].getf( e ), fbits, FPRounding_ZERO ) );
+                            }
+                            else
+                            {
+                                if ( to_fp ) // scaling by a power of 2 is exact, so the only rounding is the int64 -> double step
+                                    target.setd( e, ldexp( is_unsigned ? (double) vregs[ n ].get64( e ) : (double) (int64_t) vregs[ n ].get64( e ), - (int) fbits ) );
+                                else if ( is_unsigned )
+                                    target.set64( e, round_int_from_double<uint64_t>( vregs[ n ].getd( e ), fbits, FPRounding_ZERO ) );
+                                else
+                                    target.set64( e, (uint64_t) round_int_from_double<int64_t>( vregs[ n ].getd( e ), fbits, FPRounding_ZERO ) );
+                            }
+                        }
+                        vregs[ d ] = target;
                     }
                     else
                         unhandled();
@@ -6596,6 +6693,12 @@ uint64_t Arm64::run( void )
                         }
                         vregs[ d ] = target;
                     }
+                    else if ( 0x1d == bits15_10 || 0x1f == bits15_10 ) // UABD <Vd>.<T>, <Vn>.<T>, <Vm>.<T>    ;    UABA <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
+                    {
+                        if ( !vector_abd( vregs[ d ], vregs[ n ], vregs[ opbits( 16, 5 ) ], opbits( 22, 2 ), datasize, false, 0x1f == bits15_10 ) )
+                            unhandled();
+                        trace_vregs();
+                    }
                     else if ( 8 == bits20_17 && ( 0x6a == bits16_10 || 0x2a == bits16_10 ) ) // // UMINV <V><d>, <Vn>.<T>    ;    UMAXV <V><d>, <Vn>.<T>
                     {
                         uint8_t cur_ui8 = 0;
@@ -7954,6 +8057,12 @@ uint64_t Arm64::run( void )
                                 unhandled(); // no 8-byte variant exists
                         }
                         vregs[ d ] = target;
+                    }
+                    else if ( 0x1d == bits15_10 || 0x1f == bits15_10 ) // SABD <Vd>.<T>, <Vn>.<T>, <Vm>.<T>    ;    SABA <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
+                    {
+                        if ( !vector_abd( vregs[ d ], vregs[ n ], vregs[ opbits( 16, 5 ) ], opbits( 22, 2 ), datasize, true, 0x1f == bits15_10 ) )
+                            unhandled();
+                        trace_vregs();
                     }
                     else if ( bit23 && 0x35 == bits15_10 ) // FSUB <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
                     {

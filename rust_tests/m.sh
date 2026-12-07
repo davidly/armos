@@ -16,6 +16,6 @@ if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = aarch64 ] && [ -z "${ARMOS_TOO
     gcc=$(command -v gcc)
 fi
 mkdir -p "bin$opt"
-"$rustc" --edition 2021 -A linker_messages --target aarch64-unknown-linux-gnu --emit=asm,link --out-dir "bin$opt" \
+"$rustc" --edition 2021 -A unknown_lints -A linker_messages --target aarch64-unknown-linux-gnu --emit=asm,link --out-dir "bin$opt" \
     -C linker="$gcc" -C target-feature=+crt-static -C relocation-model=static \
     -C link-arg=-no-pie -C overflow-checks=off -C opt-level="$opt" "$1.rs"

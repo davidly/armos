@@ -4446,7 +4446,7 @@ void emulator_invoke_svc( CPUClass & cpu )
             clockid_t cid = (clockid_t) ACCESS_REG( REG_ARG0 );
             #ifdef __APPLE__ // Linux vs MacOS
                 if ( 1 == cid )
-                    cid = CLOCK_REALTIME;
+                    cid = CLOCK_MONOTONIC;
                 else if ( 5 == cid )
                     cid = CLOCK_REALTIME;
             #endif
@@ -4480,7 +4480,7 @@ void emulator_invoke_svc( CPUClass & cpu )
             clockid_t cid = (clockid_t) ACCESS_REG( REG_ARG0 );
             #ifdef __APPLE__ // Linux vs MacOS
                 if ( 1 == cid )
-                    cid = CLOCK_REALTIME;
+                    cid = CLOCK_MONOTONIC;
                 else if ( 5 == cid )
                     cid = CLOCK_REALTIME;
             #endif

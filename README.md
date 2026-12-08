@@ -275,9 +275,10 @@ for a Windows build. Windows DLL dependencies are included with the tools.
 
 From `c_tests`, run `./mall.sh` on Linux or `mall.bat` in Windows cmd.exe.
 GNU and Clang variants are built where the test profile requires both.
-Clang is discovered from PATH, from `C:\Program Files\LLVM\bin` on Windows,
-or through the `CLANGXX` environment variable. The target sysroot and linker
-come from the local GNU toolchain. The existing macOS routes are preserved.
+Set `CLANGXX` to override the Clang C++ driver. Otherwise the build searches
+PATH for `clang++`, with a `clang++-18` fallback on Linux and an LLVM install
+directory fallback on Windows. The target sysroot and linker come from the local
+GNU toolchain. The existing macOS routes are preserved.
 
 Use `--app e --opt 2` for a small build, `--opt 2` for one optimization
 level, or `-j 2` to reduce concurrency. `BUILD_JOBS` sets the default
@@ -316,7 +317,9 @@ selects per-test references from `baseline_compilers.json.gz`; it does not query
 the host compiler or select by host OS. Mixed guest compiler versions are supported.
 GCC 14.3.0, Homebrew Clang 17.0.3, and Ubuntu Clang 21.1.8 (6ubuntu1) are currently
 validated, as are Debian GCC 12.2.0 and Clang 14.0.6 (verified by running natively on
-ARM64 Linux), for the `ttypes` matrix and Clang fast-math `td`. Output blocks that differ
+ARM64 Linux), for the `ttypes` matrix and Clang fast-math `td`. Ubuntu GCC 11.4.0
+and Ubuntu Clang 18.1.8 were also verified by comparing the same binaries running
+natively on ARM64 WSL and under ARMOS. Output blocks that differ
 get compiler-specific alternatives; the rest share the common reference. LLVM Clang 22.1.3
 is also validated (verified under QEMU 6.2.0 user mode). Its fast-math build also makes
 `tf` compiler-sensitive (a float loop compares equal at 2.7).
@@ -328,7 +331,7 @@ compiler identities, selected reference compilers, optimization levels, and gues
 binary SHA256 hashes. The runner prefers the exact compiler tag, then the uniquely
 closest version in the same compiler family and major release. A fallback uses the
 same strict output comparison. Missing or ambiguous matches fail explicitly.
-The compressed manifest records the QEMU-validated artifact hashes. Adding a
+The compressed manifest records independently validated artifact hashes. Adding a
 version requires checking the same binaries' full output independently (for example
 with QEMU), then adding their compiler entry and any necessary output alternative.
 A null alternative shares the common block. Do not regenerate references from

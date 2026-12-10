@@ -3309,11 +3309,11 @@ void Arm64::trace_state()
             else if ( ( 0x1e == hi8 ) && ( 2 == ( bits18_10 & 0x1f ) ) && ( bit21 ) ) // fmul / fnmul vreg, vreg, vreg
             {
                 uint64_t m = opbits( 16, 5 );
-                const char * op = opbit( 15 ) ? "fnmul" : "fmul";
+                const char * opname = opbit( 15 ) ? "fnmul" : "fmul";
                 if ( 0 == ftype ) // single-precision
-                    tracer.Trace( "%s s%llu, s%llu, s%llu\n", op, d, n, m );
+                    tracer.Trace( "%s s%llu, s%llu, s%llu\n", opname, d, n, m );
                 else if ( 1 == ftype ) // double-precision
-                    tracer.Trace( "%s d%llu, d%llu, d%llu\n", op, d, n, m );
+                    tracer.Trace( "%s d%llu, d%llu, d%llu\n", opname, d, n, m );
                 else
                     unhandled();
             }

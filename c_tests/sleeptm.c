@@ -8,6 +8,16 @@
 #include <sys/times.h>
 #include <sys/resource.h>
 
+#if !defined( WATCOM ) && ( defined( __x86_64__ ) || defined( __i386__ ) )
+#define SLEEPTM_RDTSC
+#include <x86intrin.h>
+#endif
+
+#ifdef __mc68000__ // nanosleep and clock_gettime aren't declared by this old compiler and runtime
+extern "C" int nanosleep( const struct timespec * duration, struct timespec * rem );
+extern "C" int clock_gettime( clockid_t id, struct timespec * res );
+#endif
+
 using namespace std::chrono;
 
 uint64_t ns_to_ms( uint64_t ns )
@@ -18,10 +28,13 @@ uint64_t ns_to_ms( uint64_t ns )
 
 int main( int argc, char * argv[] )
 {
-    steady_clock::time_point tStart = steady_clock::now();
+#ifdef SLEEPTM_RDTSC
+    unsigned long long start_cycles = __rdtsc();
+#endif
+    high_resolution_clock::time_point tStart = high_resolution_clock::now();
 
     struct timespec sts_start;
-    int result = clock_gettime( CLOCK_MONOTONIC, &sts_start );
+    int result = clock_gettime( CLOCK_REALTIME, &sts_start );
     if ( -1 == result )
     {
         printf( "clock_gettime failed with error %d\n", errno );
@@ -42,7 +55,7 @@ int main( int argc, char * argv[] )
         exit( 1 );
     }
 
-    steady_clock::time_point tAfterSleep = steady_clock::now();
+    high_resolution_clock::time_point tAfterSleep = high_resolution_clock::now();
 
     struct tms tend_sleep;
     clock_t cend_sleep = times( &tend_sleep );
@@ -53,7 +66,7 @@ int main( int argc, char * argv[] )
     //printf( "  user time: %llu, kernel time: %llu\n", tend_sleep.tms_utime, tend_sleep.tms_stime );
 
     struct timespec sts_sleep_end;
-    result = clock_gettime( CLOCK_MONOTONIC, &sts_sleep_end );
+    result = clock_gettime( CLOCK_REALTIME, &sts_sleep_end );
     if ( -1 == result )
     {
         printf( "clock_gettime failed with error %d\n", errno );
@@ -98,35 +111,41 @@ int main( int argc, char * argv[] )
     if ( 0 == user_ms || 0 == system_ms )
         printf( "getrusage user time in ms: %llu, system time %llu\n", user_ms, system_ms );
 
-    steady_clock::time_point tEnd = steady_clock::now();
+    high_resolution_clock::time_point tEnd = high_resolution_clock::now();
     int64_t sleepMS = duration_cast<std::chrono::milliseconds>( tAfterSleep - tStart ).count();
     int64_t totalMS = duration_cast<std::chrono::milliseconds>( tEnd - tStart ).count();
 
     struct timespec sts_end;
-    result = clock_gettime( CLOCK_MONOTONIC, &sts_end );
+    result = clock_gettime( CLOCK_REALTIME, &sts_end );
     if ( -1 == result )
     {
         printf( "clock_gettime failed with error %d\n", errno );
         exit( 1 );
     }
 
-    // Allow scheduling delays, but flag waits that ended too early.
+    // cut precision some slack
 
-    if ( sleepMS < 1480 || totalMS < 2480 )
+    if ( sleepMS < 1480 || sleepMS > 1520 || totalMS < 2480 || totalMS > 2520 )
         printf( "milliseconds sleeping using chrono (should be ~1500) %llu, milliseconds total (should be ~2500): %llu\n", sleepMS, totalMS );
 
     uint64_t cgt_start = ( ( (uint64_t) sts_start.tv_sec * 1000 ) + ns_to_ms( sts_start.tv_nsec ) );
     uint64_t cgt_sleep_end = ( ( (uint64_t) sts_sleep_end.tv_sec * 1000 ) + ns_to_ms( sts_sleep_end.tv_nsec ) );
-    uint64_t cgt_end = ( ( (uint64_t) sts_end.tv_sec * 1000 ) + ns_to_ms( sts_end.tv_nsec ) );        
+    uint64_t cgt_end = ( ( (uint64_t) sts_end.tv_sec * 1000 ) + ns_to_ms( sts_end.tv_nsec ) );
 
-    int64_t cgt_sleep_duration = (int64_t) cgt_sleep_end - (int64_t) cgt_start;
-    int64_t cgt_duration = (int64_t) cgt_end - (int64_t) cgt_start;
+    uint32_t cgt_sleep_duration = (uint32_t) ( cgt_sleep_end - cgt_start );
+    uint32_t cgt_duration = (uint32_t) ( cgt_end - cgt_start );
 
-    if ( cgt_sleep_duration < 1480 || cgt_duration < 2480 )
+    if ( cgt_sleep_duration < 1480 || cgt_sleep_duration > 1530 || cgt_duration < 2480 || cgt_duration > 2540 )
     {
-        printf( "millisecond sleep duration using clock_gettime (should be about 1500 ms): %lld\n", (long long) cgt_sleep_duration );
-        printf( "millisecond duration using clock_gettime (should be about 2500 ms): %lld\n", (long long) cgt_duration );
+        printf( "millisecond sleep duration using clock_gettime (should be about 1500 ms): %lu\n", cgt_sleep_duration );
+        printf( "millisecond duration using clock_gettime (should be about 2500 ms): %lu\n", cgt_duration );
     }
+
+#ifdef SLEEPTM_RDTSC
+    unsigned long long end_cycles = __rdtsc();
+    if ( end_cycles <= start_cycles )
+        printf( "rdtsc end cycles %#llx not greater than start cycles %#llx\n", end_cycles, start_cycles );
+#endif
 
     printf( "sleepy time ended with great success\n" );
     return 0;

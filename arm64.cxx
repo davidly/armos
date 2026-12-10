@@ -1827,9 +1827,14 @@ void Arm64::trace_state()
                 break;
             }
 
-            if ( 0xd503201f == op ) // nop
+            if ( 0xd503201f == ( op & 0xfffff01f ) ) // HINT space: nop, yield, wfe, pac*/aut* hints, bti, etc.
             {
-                tracer.Trace( "nop\n" );
+                // Without FEAT_PAuth or FEAT_BTI (not advertised in AT_HWCAP/AT_HWCAP2), every hint
+                // executes as a NOP. Ubuntu's static glibc begins functions with paciasp, for example.
+                if ( 0xd503201f == op )
+                    tracer.Trace( "nop\n" );
+                else
+                    tracer.Trace( "hint #%llu\n", opbits( 5, 7 ) );
                 break;
             }
 
@@ -3301,13 +3306,14 @@ void Arm64::trace_state()
                 }
                 tracer.Trace( "fmov %c%llu, #%lf // %#llx\n", width, d, dval, val );
             }
-            else if ( ( 0x1e == hi8 ) && ( 2 == ( bits18_10 & 0x3f ) ) && ( bit21 ) ) // fmul vreg, vreg, vreg
+            else if ( ( 0x1e == hi8 ) && ( 2 == ( bits18_10 & 0x1f ) ) && ( bit21 ) ) // fmul / fnmul vreg, vreg, vreg
             {
                 uint64_t m = opbits( 16, 5 );
+                const char * op = opbit( 15 ) ? "fnmul" : "fmul";
                 if ( 0 == ftype ) // single-precision
-                    tracer.Trace( "fmul s%llu, s%llu, s%llu\n", d, n, m );
+                    tracer.Trace( "%s s%llu, s%llu, s%llu\n", op, d, n, m );
                 else if ( 1 == ftype ) // double-precision
-                    tracer.Trace( "fmul d%llu, d%llu, d%llu\n", d, n, m );
+                    tracer.Trace( "%s d%llu, d%llu, d%llu\n", op, d, n, m );
                 else
                     unhandled();
             }
@@ -6141,7 +6147,7 @@ uint64_t Arm64::run( void )
                 if ( 0 != bits2322 )
                     unhandled();
 
-                if ( 0xd503201f == op || 0xd503251f == op ) // NOP or CHKFEAT (no guarded control stack)
+                if ( 0xd503201f == ( op & 0xfffff01f ) ) // HINT space (NOP, CHKFEAT without GCS, PAC and BTI hints without FEAT_PAuth/BTI)
                     break;
 
                 uint64_t upper20 = opbits( 12, 20 );
@@ -9040,17 +9046,20 @@ uint64_t Arm64::run( void )
                         unhandled();
                     trace_vregs();
                 }
-                else if ( ( 0x1e == hi8 ) && ( 2 == ( bits18_10 & 0x3f ) ) && ( bit21 ) ) // fmul (scalar)
+                else if ( ( 0x1e == hi8 ) && ( 2 == ( bits18_10 & 0x1f ) ) && ( bit21 ) ) // fmul / fnmul (scalar). fnmul negates the rounded product
                 {
                     uint64_t m = opbits( 16, 5 );
+                    bool negate = opbit( 15 );
                     if ( 0 == ftype ) // single-precision
                     {
-                        vregs[ d ].setf( 0, fp_mul( vregs[ n ].getf( 0 ), vregs[ m ].getf( 0 ) ) );
+                        float product = fp_mul( vregs[ n ].getf( 0 ), vregs[ m ].getf( 0 ) );
+                        vregs[ d ].setf( 0, negate ? -product : product );
                         memset( vreg_ptr( d, 4 ), 0, 12 );
                     }
                     else if ( 1 == ftype ) // double-precision
                     {
-                        vregs[ d ].setd( 0, fp_mul( vregs[ n ].getd( 0 ), vregs[ m ].getd( 0 ) ) );
+                        double product = fp_mul( vregs[ n ].getd( 0 ), vregs[ m ].getd( 0 ) );
+                        vregs[ d ].setd( 0, negate ? -product : product );
                         memset( vreg_ptr( d, 8 ), 0, 8 );
                     }
                     else

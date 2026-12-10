@@ -4,6 +4,63 @@
 #include <stdint.h>
 #include <math.h>
 
+int fl_cl_test()
+{
+    double d1_1 = 1.1;
+    double d1_8 = 1.8;
+    double d;
+    int32_t x;
+
+    d = floor( d1_1 );
+    x = (int32_t) d;
+    printf( "floor of 1.1: %lf == %d\n", d, x );
+
+    d = ceil( d1_1 );
+    x = (int32_t) d;
+    printf( "ceil of 1.1: %lf == %d\n", d, x );
+
+    d = floor( -d1_8 );
+    x = (int32_t) d;
+    printf( "floor of -1.8: %lf == %d\n", d, x );
+
+    d = ceil( -d1_8 );
+    x = (int32_t) d;
+    printf( "ceil of -1.8: %lf == %d\n", d, x );
+
+    return 0;
+}
+
+#if defined( __mc68000__ ) || defined( WATCOM ) // no long double math functions
+#define floorl floor
+#define ceill ceil
+#endif
+
+int fl_cl_test_ld()
+{
+    long double d1_1 = 1.1;
+    long double d1_8 = 1.8;
+    long double d;
+    int32_t x;
+
+    d = floorl( d1_1 );
+    x = (int32_t) d;
+    printf( "floorl of 1.1: %lf == %d\n", (double) d, x );
+
+    d = ceill( d1_1 );
+    x = (int32_t) d;
+    printf( "ceill of 1.1: %lf == %d\n", (double) d, x );
+
+    d = floorl( -d1_8 );
+    x = (int32_t) d;
+    printf( "floorl of -1.8: %lf == %d\n", (double) d, x );
+
+    d = ceill( -d1_8 );
+    x = (int32_t) d;
+    printf( "ceill of -1.8: %lf == %d\n", (double) d, x );
+    return 0;
+}
+
+
 extern "C" int main()
 {
     double pi = 3.14159265358979323846264338327952884197169399375105820974944592307;
@@ -50,13 +107,13 @@ extern "C" int main()
 
     d = tanh( 2.2 );
     printf( "tanh of 2.2 is %lf\n", s );
-    
+
     d = log( 0.3 );
     printf( "log of 0.3: %lf\n", d );
 
     d = log10( 300.0 );
     printf( "log10 of 300: %lf\n", d );
-    
+
     double b = 0.2;
     for ( double a = -0.5; a < 0.5; a += 0.1 )
     {
@@ -88,8 +145,11 @@ extern "C" int main()
 
     printf( "r should be 1.0: %lf\n", r );
     printf( "  r high point %lf\n", t );
-    
-    printf( "stop\n" );
+
+    fl_cl_test();
+    fl_cl_test_ld();
+
+    printf( "test td completed with great success\n" );
     return 0;
 } //main
 

@@ -11,7 +11,7 @@ if [ "$#" -gt 0 ]; then
     apps=("$1")
     shift
 else
-    apps=(tcmp t e printint sieve simple tmuldiv tpi ts tarray tbits trw trw2 tmmap tstr tdir fileops ttime tm glob tap tsimplef tphi tf ttt td terrno t_setjmp tex tprintf pis mm tao ttypes nantst sleeptm tatomic lenum tregex trename nqueens ff an ba tgets fopentst targs na termiosf wumpus taux tarmops)
+    apps=(tcmp t e printint sieve simple tmuldiv tpi ts tarray tbits trw trw2 tmmap tstr tdir fileops ttime tm glob tap tsimplef tphi tf ttt td terrno t_setjmp tex tprintf pis mm tao ttypes nantst sleeptm tatomic lenum tregex trename nqueens ff an ba tgets fopentst targs na termiosf wumpus taux tarmops fact hidave mandle mm_old nq1d tfo tld tpopcnt triangle tunwind)
 fi
 opts=("${1:-all}")
 if [ "${opts[0]}" = all ]; then opts=(0 1 2 3 fast); fi

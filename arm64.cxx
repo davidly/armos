@@ -2408,6 +2408,12 @@ void Arm64::trace_state()
             }
             else if ( bit21 && ( 0x1b == bits15_10 || 0x19 == bits15_10 ) ) // UMIN <Vd>.<T>, <Vn>.<T>, <Vm>.<T>    ;    UMAX <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
                 tracer.Trace( "%s v%llu.%s, v%llu.%s, v%llu.%s\n", ( 0x1b == bits15_10 ) ? "umin" : "umax", d, pT, n, pT, m, pT );
+            else if ( bit21 && 1 == bits15_10 ) // UHADD
+            {
+                if ( size > 2 )
+                    unhandled();
+                tracer.Trace( "uhadd v%llu.%s, v%llu.%s, v%llu.%s\n", d, pT, n, pT, m, pT );
+            }
             else if ( bit21 && ( 0x1d == bits15_10 || 0x1f == bits15_10 ) ) // UABD <Vd>.<T>, <Vn>.<T>, <Vm>.<T>    ;    UABA <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
                 tracer.Trace( "%s v%llu.%s, v%llu.%s, v%llu.%s\n", ( 0x1d == bits15_10 ) ? "uabd" : "uaba", d, pT, n, pT, m, pT );
             else if ( bit21 && 8 == bits20_17 && ( 0x6a == bits16_10 || 0x2a == bits16_10 ) ) // UMINV <V><d>, <Vn>.<T>    ;    UMAXV <V><d>, <Vn>.<T>
@@ -6698,6 +6704,24 @@ uint64_t Arm64::run( void )
                                 unhandled(); // no 8-byte variant exists
                         }
                         vregs[ d ] = target;
+                    }
+                    else if ( 1 == bits15_10 ) // UHADD
+                    {
+                        if ( size > 2 )
+                            unhandled();
+
+                        vec16_t target;
+                        for ( uint64_t e = 0; e < elements; e++ )
+                        {
+                            if ( 0 == size )
+                                target.set8( e, ( vregs[ n ].get8( e ) + vregs[ m ].get8( e ) ) >> 1 );
+                            else if ( 1 == size )
+                                target.set16( e, ( vregs[ n ].get16( e ) + vregs[ m ].get16( e ) ) >> 1 );
+                            else
+                                target.set32( e, ( (uint64_t) vregs[ n ].get32( e ) + vregs[ m ].get32( e ) ) >> 1 );
+                        }
+                        vregs[ d ] = target;
+                        trace_vregs();
                     }
                     else if ( 0x1d == bits15_10 || 0x1f == bits15_10 ) // UABD <Vd>.<T>, <Vn>.<T>, <Vm>.<T>    ;    UABA <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
                     {

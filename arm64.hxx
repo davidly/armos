@@ -217,6 +217,13 @@ struct Arm64
     ElementComparisonResult compare_vector_elements( uint8_t * pl, uint8_t * pr, uint64_t width, bool unsigned_compare );
     uint8_t * vreg_ptr( uint64_t reg, uint64_t offset ) { return offset + (uint8_t *) & ( vregs[ reg ] ); }
     void zero_vreg( uint64_t reg ) { vregs[ reg ] = vec_zeroes; }
+
+    // scalar results clear the rest of the register
+
+    void set_scalar_d( uint64_t reg, double val ) { vregs[ reg ].setd( 0, val ); vregs[ reg ].set64( 1, 0 ); }
+    void set_scalar_f( uint64_t reg, float val ) { vregs[ reg ].setf( 0, val ); vregs[ reg ].set32( 1, 0 ); vregs[ reg ].set64( 1, 0 ); }
+    void set_scalar_64( uint64_t reg, uint64_t val ) { vregs[ reg ].set64( 0, val ); vregs[ reg ].set64( 1, 0 ); }
+    void set_scalar_32( uint64_t reg, uint32_t val ) { vregs[ reg ].set32( 0, val ); vregs[ reg ].set32( 1, 0 ); vregs[ reg ].set64( 1, 0 ); }
     uint64_t adv_simd_expand_imm( uint64_t op, uint64_t cmode, uint64_t imm8 );
     uint64_t replicate_bytes( uint64_t val, uint64_t byte_len );
     void set_flags_from_double( double result );

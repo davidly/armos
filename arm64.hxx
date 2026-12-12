@@ -1,6 +1,7 @@
 #pragma once
 
 #include <djl_os.hxx>
+#include <fp_rounding.hxx>
 #include <string.h>
 
 #ifdef _MSC_VER
@@ -228,6 +229,7 @@ struct Arm64
     float round_float( float f, FPRounding rounding );
     void vector_frint( uint64_t d, uint64_t n, uint64_t Q, uint64_t sz, FPRounding rounding );
     FPRounding fp_decode_rmode( uint64_t rmode );
+    fp_round_mode fp_mode() const { return (fp_round_mode) ( ( fpcr >> 22 ) & 3 ); } // for arithmetic and conversions to floating point
     FPRounding fp_decode_rm( uint64_t rm );
 }; //Arm64
 

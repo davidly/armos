@@ -31,6 +31,7 @@ ArmOS is a C++ app that can load and run standard/ELF Linux Arm64 binaries on ot
     djl_con.hxx     Console keyboard and terminal abstractions and utilities
     djl_mmap.hxx    Simplistic helper class for Linux mmap calls
     djl_128.hxx     Helper class for 128-bit integer multiply and divide
+    fp_rounding.hxx Floating-point math for the rounding modes set by fesetround()
     m.bat           builds a debug version of ArmOS on Windows
     mr.bat          builds a release version of ArmOS on Windows
     m.sh            builds a debug version on Linux or macOS

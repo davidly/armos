@@ -4252,6 +4252,14 @@ void Arm64::set_flags_from_double( double result )
     }
 } //set_flags_from_double
 
+void Arm64::set_flags_from_compare( double a, double b ) // floats convert to double exactly
+{
+    fN = ( a < b );
+    fZ = ( a == b );
+    fC = !fN;
+    fV = isnan( a ) || isnan( b );
+} //set_flags_from_compare
+
 #ifdef _WIN32
 __declspec(noinline)
 #endif
@@ -8883,15 +8891,12 @@ uint64_t Arm64::run( void )
                     if ( check_conditional( cond ) )
                     {
                         //tracer.Trace( "condition holds, so doing compare\n" );
-                        double result = 0.0;
                         if ( 0 == ftype )
-                            result = do_fsub( vregs[ n ].getf( 0 ), vregs[ m ].getf( 0 ) );
+                            set_flags_from_compare( vregs[ n ].getf( 0 ), vregs[ m ].getf( 0 ) );
                         else if ( 1 == ftype )
-                            result = do_fsub( vregs[ n ].getd( 0 ), vregs[ m ].getd( 0 ) );
+                            set_flags_from_compare( vregs[ n ].getd( 0 ), vregs[ m ].getd( 0 ) );
                         else
                             unhandled();
-
-                        set_flags_from_double( result );
                     }
                     else
                     {
@@ -9367,27 +9372,12 @@ uint64_t Arm64::run( void )
 
                     if ( check_conditional( cond ) )
                     {
-                        double result = 0.0;
-                        double nval, mval;
                         if ( 0 == ftype )
-                        {
-                            nval = vregs[ n ].getf( 0 );
-                            mval = vregs[ m ].getf( 0 );
-                        }
+                            set_flags_from_compare( vregs[ n ].getf( 0 ), vregs[ m ].getf( 0 ) );
+                        else if ( 1 == ftype )
+                            set_flags_from_compare( vregs[ n ].getd( 0 ), vregs[ m ].getd( 0 ) );
                         else
-                        {
-                            nval = vregs[ n ].getd( 0 );
-                            mval = vregs[ m ].getd( 0 );
-                        }
-
-                        if ( isinf( nval ) && isinf( mval ) )
-                            result = 0.0;
-                        else if ( isnan( nval ) || isnan( mval ) )
-                            result = MY_NAN;
-                        else
-                            result = do_fsub( vregs[ n ].getd( 0 ), vregs[ m ].getd( 0 ) );
-
-                        set_flags_from_double( result );
+                            unhandled();
                     }
                     else
                     {

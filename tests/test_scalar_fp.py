@@ -1,4 +1,4 @@
-"""Scalar results clear the rest of the register, multiply-add rounds once, and barriers are accepted.
+"""Scalar results clear the rest of the register, multiply-add rounds once, compares set flags, and barriers are accepted.
 
 Expected values are from Arm64 hardware."""
 import os
@@ -23,13 +23,37 @@ CASES = [
     ('scvtf {0}0, {1}5', '7.0'), ('ucvtf {0}0, {1}5', '7.0'), ('fmov {0}6, {1}5\\n scvtf {0}0, {0}6', '7.0'),
     ('fmov {0}6, {1}5\\n ucvtf {0}0, {0}6', '7.0'), ('faddp {0}0, v1.2{0}', '6.0'), ('fmaxp {0}0, v1.2{0}', '3.0'),
 ]
+# With NZCV set beforehand so that eq is true and ne is false. Expected flags are NZCV as a number
+COMPARES = [('fcmp {0}0, {0}1', None), ('fcmpe {0}0, {0}1', None), ('fccmp {0}0, {0}1, #5, eq', None),
+            ('fccmpe {0}0, {0}1, #5, eq', None), ('fccmp {0}0, {0}1, #5, ne', 5), ('fccmpe {0}0, {0}1, #10, ne', 10)]
 VECTORS = [('fadd', '4.5f'), ('fsub', '1.5f'), ('fmul', '4.5f'), ('fdiv', '2.0f'), ('fmla', '4.75f'), ('fmls', '-4.25f')]
+
+
+def compare_source(lines, ctype, prefix):
+    """Compare every pair of these values, which are in ascending order other than NaN. The unused part of registers isn't 0."""
+    lines.append('static void compare_%s( void ) {' % ctype)
+    lines.append('static const %s values[] = { -INFINITY, -3.0, -1.5, -0.0, 0.0, 1.5, 3.0, INFINITY, NAN };' % ctype)
+    lines.append('static const int order[] = { 0, 1, 2, 3, 3, 4, 5, 6 };')
+    lines.append('for ( int i = 0; i < 9; i++ ) for ( int j = 0; j < 9; j++ ) {')
+    lines.append('%s a[4] = { values[i], 1.0, 1.0, 1.0 }, b[4] = { values[j], 2.0, 2.0, 2.0 };' % ctype)
+    lines.append('uint64_t flags, want = ( 8 == i || 8 == j ) ? 3 : order[i] < order[j] ? 8 : order[i] == order[j] ? 6 : 2;')
+    for instruction, expected in COMPARES:
+        text = instruction.format(prefix)
+        lines.append('asm volatile( "ldr q0, [%%1]\\n ldr q1, [%%2]\\n cmp xzr, xzr\\n %s\\n cset x5, vs\\n cset x6, cs\\n cset x7, eq\\n cset %%0, mi\\n'
+                     ' orr x5, x5, x6, lsl #1\\n orr x5, x5, x7, lsl #2\\n orr %%0, x5, %%0, lsl #3" : "=&r"( flags ) : '
+                     '"r"( a ), "r"( b ) : "x5", "x6", "x7", "v0", "v1", "cc", "memory" );' % text)
+        lines.append('if ( flags != %s ) { printf( "failed: %s with %%g and %%g\\n", values[i], values[j] ); failed++; }' %
+                     ('want' if expected is None else expected, text))
+    lines.append('} }')
 
 
 def source():
     lines = ['#include <math.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <string.h>\nint failed;',
              'static void check( const char * name, const void * actual, const void * expected )',
-             '{ if ( memcmp( actual, expected, 16 ) ) { printf( "failed: %s\\n", name ); failed++; } }', 'int main( void ) {']
+             '{ if ( memcmp( actual, expected, 16 ) ) { printf( "failed: %s\\n", name ); failed++; } }']
+    for ctype, prefix in [('float', 's'), ('double', 'd')]:
+        compare_source(lines, ctype, prefix)
+    lines.append('int main( void ) { compare_float(); compare_double();')
 
     def case(instruction, ctype, lanes, expected):
         lines.append('{ %s in[3][%d], out[%d], want[%d] = { %s };' % (ctype, lanes, lanes, lanes, expected))

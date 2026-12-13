@@ -345,3 +345,10 @@ fixtures record rustc 1.82.0.
 `tests/test_vector_reverse.py` checks REV16/REV32/REV64 element reversal and
 `tests/test_uqxtn.py` checks unsigned narrowing, preserved lower lanes, aliases,
 upper-lane clearing, and sticky FPSR.QC. Both include QEMU and trace coverage.
+
+`python3 -m unittest discover -s tests -p test_integer_decode.py` builds a native
+CPU-engine test in both release and debug modes. It checks all 11,328 valid
+logical-immediate encodings, 122,880 unsigned bitfield cases (32/64-bit widths,
+zero registers, destination aliases, and preserved flags), and unaligned small
+copies with destination canaries. The mask and bitfield oracles construct results
+bit by bit. Set `CXX` to select a different host C++ compiler.

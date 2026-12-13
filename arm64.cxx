@@ -102,7 +102,17 @@ static __inline_perf void mcpy( void * d, const void * s, const size_t c ) // me
 {
     assert( 1 == c || 2 == c || 4 == c || 8 == c || 16 == c );
 
-    memcpy( d, s, c );
+    // Constant sizes let compilers inline these copies even when the guest
+    // instruction chooses the size at runtime. memcpy keeps unaligned accesses valid.
+    switch ( c )
+    {
+        case 1: memcpy( d, s, 1 ); break;
+        case 2: memcpy( d, s, 2 ); break;
+        case 4: memcpy( d, s, 4 ); break;
+        case 8: memcpy( d, s, 8 ); break;
+        case 16: memcpy( d, s, 16 ); break;
+        default: memcpy( d, s, c ); break;
+    }
 } //mcpy
 
 static uint32_t count_leading_zeroes32( uint32_t x )
@@ -827,6 +837,19 @@ static uint64_t decode_logical_immediate( uint64_t val, uint64_t bit_width )
     uint64_t N = get_bit( val, 12 );
     uint64_t immr = get_bits( val, 6, 6 );
     uint64_t imms = get_bits( val, 0, 6 );
+
+    // Most compiler-generated masks have 32- or 64-bit elements. Decode those
+    // directly, avoiding the element-size search and replication loop.
+    if ( N && 64 == bit_width && imms < 63 )
+        return ror_n( ( 1ull << ( imms + 1 ) ) - 1, 64, immr );
+    if ( !N && imms < 31 )
+    {
+        uint32_t mask = ( 1u << ( imms + 1 ) ) - 1;
+        uint32_t rotation = (uint32_t) immr & 31;
+        if ( rotation )
+            mask = ( mask >> rotation ) | ( mask << ( 32 - rotation ) );
+        return 32 == bit_width ? mask : ( (uint64_t) mask << 32 ) | mask;
+    }
 
     uint64_t lzero_count = count_leading_zeroes32( (uint32_t) ( ( N << 6 ) | ( ( ~imms ) & 0x3f ) ) );
     uint64_t len = 31 - lzero_count;
@@ -5935,12 +5958,26 @@ uint64_t Arm64::run( void )
                     regs[ d ] = (uint32_t) regs[ d ];
                 break;
             }
+            case 0x53: // UBFM <Wd>, <Wn>, #<immr>, #<imms>
+            case 0xd3: // UBFM <Xd>, <Xn>, #<immr>, #<imms>
+            {
+                uint64_t d = opbits( 0, 5 );
+                if ( 31 == d )
+                    break;
+                uint64_t src = val_reg_or_zr( opbits( 5, 5 ) );
+                uint64_t r = opbits( 16, 6 ), s = opbits( 10, 6 );
+                bool xregs = ( 0 != ( hi8 & 0x80 ) );
+                // Unsigned bitfields zero all bits outside the selected field;
+                // they need neither BFM's destination merge nor SBFM's sign extension.
+                uint64_t result = s >= r ? ( src >> r ) & one_bits( s - r + 1 )
+                                        : ( src & one_bits( s + 1 ) ) << ( ( xregs ? 64 : 32 ) - r );
+                regs[ d ] = xregs ? result : (uint32_t) result;
+                break;
+            }
             case 0x33: // BFM <Wd>, <Wn>, #<immr>, #<imms>       // original bits intact
             case 0xb3: // BFM <Xd>, <Xn>, #<immr>, #<imms>
             case 0x13: // SBFM <Wd>, <Wn>, #<immr>, #<imms>    ;    EXTR <Wd>, <Wn>, <Wm>, #<lsb>
             case 0x93: // SBFM <Xd>, <Xn>, #<immr>, #<imms>    ;    EXTR <Xd>, <Xn>, <Xm>, #<lsb>
-            case 0x53: // UBFM <Wd>, <Wn>, #<immr>, #<imms>      // unmodified bits set to 0
-            case 0xd3: // UBFM <Xd>, <Xn>, #<immr>, #<imms>
             {
                 uint64_t imms = opbits( 10, 6 );
                 uint64_t n = opbits( 5, 5 );

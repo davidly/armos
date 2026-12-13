@@ -1,4 +1,4 @@
-"""Scalar results clear the rest of the register, multiply-add rounds once, compares set flags, and barriers are accepted.
+"""Scalar results clear the rest of the register, multiply-add rounds once, compares set flags, flags can be read and written, and barriers are accepted.
 
 Expected values are from Arm64 hardware."""
 import os
@@ -80,6 +80,17 @@ def source():
     volatile float e = 1.0f + 0x1p-12f, f = 1e-30f, g;
     g = __builtin_fmaf( e, e, f );
     if ( 0x1.002002p0f != g ) { printf( "failed: fused multiply-add float %a\n", g ); failed++; }
+    for ( uint64_t i = 0; i < 16; i++ )
+    {
+        uint64_t mi, eq, cs, vs, old_sp, new_sp, flags, zero_flags;
+        asm volatile( "msr nzcv, %8\n cset %0, mi\n cset %1, eq\n cset %2, cs\n cset %3, vs\n mov %4, sp\n mrs xzr, nzcv\n mov %5, sp\n"
+                      " mrs %6, nzcv\n msr nzcv, xzr\n mrs %7, nzcv" : "=&r"( mi ), "=&r"( eq ), "=&r"( cs ), "=&r"( vs ), "=&r"( old_sp ),
+                      "=&r"( new_sp ), "=&r"( flags ), "=&r"( zero_flags ) : "r"( ~ ( 15ull << 28 ) | ( i << 28 ) ) : "cc" );
+        if ( i != ( ( mi << 3 ) | ( eq << 2 ) | ( cs << 1 ) | vs ) || flags != ( i << 28 ) || zero_flags || old_sp != new_sp )
+            { printf( "failed: nzcv %d\n", (int) i ); failed++; }
+        asm volatile( "cmp %1, #8\n mrs %0, nzcv" : "=r"( flags ) : "r"( i ) : "cc" );
+        if ( flags != ( i < 8 ? 0x80000000 : 8 == i ? 0x60000000 : 0x20000000 ) ) { printf( "failed: nzcv after cmp %d\n", (int) i ); failed++; }
+    }
     asm volatile( "isb\n dsb ish\n dmb ish" );
     puts( failed ? "scalar checks failed" : "scalar checks passed" ); return failed; }''')
     return '\n'.join(lines)

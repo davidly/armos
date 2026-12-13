@@ -1873,6 +1873,8 @@ void Arm64::trace_state()
                     tracer.Trace( "mrs x%llu, fpcr // %s\n", t, get_rmode_text( get_bits( fpcr, 22, 2 ) ) );
                 else if ( ( 3 == op0 ) && ( 4 == n ) && ( 3 == op1 ) && ( 4 == m ) && ( 1 == op2 ) ) // mrs x, fpsr
                     tracer.Trace( "mrs x%llu, fpsr\n", t );
+                else if ( ( 3 == op0 ) && ( 4 == n ) && ( 3 == op1 ) && ( 2 == m ) && ( 0 == op2 ) ) // mrs x, nzcv
+                    tracer.Trace( "mrs %s, nzcv\n", reg_or_zr( t, true ) );
                 else
                 {
                     tracer.Trace( "MRS unhandled: t %llu op0 %llu n %llu op1 %llu m %llu op2 %llu\n", t, op0, n, op1, m, op2 );
@@ -1893,6 +1895,8 @@ void Arm64::trace_state()
                     tracer.Trace( "msr fpsr, %s\n", reg_or_zr( t, true ) );
                 else if ( ( 3 == op0 ) && ( 4 == n ) && ( 3 == op1 ) && ( 4 == m ) && ( 0 == op2 ) ) // msr fpcr, xt
                     tracer.Trace( "msr fpcr, x%llu // %s\n", t, get_rmode_text( get_bits( regs[ t ], 22, 2 ) ) );
+                else if ( ( 3 == op0 ) && ( 4 == n ) && ( 3 == op1 ) && ( 2 == m ) && ( 0 == op2 ) ) // msr nzcv, xt
+                    tracer.Trace( "msr nzcv, %s\n", reg_or_zr( t, true ) );
                 else
                 {
                     tracer.Trace( "MSR unhandled: t %llu op0 %llu n %llu op1 %llu m %llu op2 %llu\n", t, op0, n, op1, m, op2 );
@@ -6229,6 +6233,11 @@ uint64_t Arm64::run( void )
                     {
                         if ( t != 31 ) regs[ t ] = fpsr;
                     }
+                    else if ( ( 3 == op0 ) && ( 4 == n ) && ( 3 == op1 ) && ( 2 == m ) && ( 0 == op2 ) ) // mrs x, nzcv
+                    {
+                        if ( t != 31 ) // flags are in bits 31-28 and the rest are 0
+                            regs[ t ] = ( (uint64_t) fN << 31 ) | ( (uint64_t) fZ << 30 ) | ( (uint64_t) fC << 29 ) | ( (uint64_t) fV << 28 );
+                    }
                     else
                         unhandled();
                 }
@@ -6260,6 +6269,8 @@ uint64_t Arm64::run( void )
                         //   11 = round towards zero RZ
                         fpcr = regs[ t ];
                     }
+                    else if ( ( 3 == op0 ) && ( 4 == n ) && ( 3 == op1 ) && ( 2 == m ) && ( 0 == op2 ) ) // msr nzcv, xt
+                        set_flags_from_nzcv( val_reg_or_zr( t ) >> 28 );
                     else
                         unhandled();
                 }

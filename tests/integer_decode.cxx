@@ -1,4 +1,4 @@
-// Exhaust every valid logical mask encoding and unsigned bitfield range.
+// Check scalar bit operations, every valid logical mask, and unsigned bitfield ranges.
 #include "arm64.cxx"
 CDJLTrace tracer;
 void emulator_invoke_svc( Arm64 & cpu ) { cpu.end_emulation(); }
@@ -49,6 +49,54 @@ int main()
                         check( cpu.fN && !cpu.fZ && cpu.fC && cpu.fV );
                         fields++;
                     }
+    std::vector<uint64_t> scalar_values( values, values + 6 );
+    for ( unsigned bit = 0; bit < 64; bit++ )
+    {
+        scalar_values.push_back( 1ull << bit );
+        scalar_values.push_back( ~( 1ull << bit ) );
+    }
+    uint64_t random = 0x123456789abcdef0ull;
+    for ( unsigned i = 0; i < 256; i++ )
+    {
+        random ^= random << 13; random ^= random >> 7; random ^= random << 17;
+        scalar_values.push_back( random );
+    }
+    unsigned scalar_cases = 0;
+    for ( unsigned width = 32; width <= 64; width += 32 )
+        for ( unsigned kind = 0; kind < 5; kind++ )
+            for ( uint64_t value : scalar_values )
+                for ( unsigned mode = 0; mode < 4; mode++ )
+                {
+                    if ( width == 32 && kind == 3 ) continue; // REV64 has no 32-bit form
+                    unsigned n = mode == 2 ? 31 : 1, d = mode == 3 ? 31 : mode == 1 ? 1 : 0;
+                    put( memory, 0, 0x5ac00000u | (width == 64 ? 0x80000000u : 0) | (kind << 10) | (n << 5) | d );
+                    cpu.pc = 0; cpu.regs[0] = ~0ull; cpu.regs[1] = value; cpu.regs[31] = 4096;
+                    cpu.fN = true; cpu.fZ = false; cpu.fC = true; cpu.fV = true;
+                    uint64_t source = n == 31 ? 0 : value, expected = 0;
+                    if ( kind == 0 ) // RBIT: construct each output bit independently
+                    {
+                        for ( unsigned bit = 0; bit < width; bit++ )
+                            if ( (source >> bit) & 1 ) expected |= 1ull << (width - 1 - bit);
+                    }
+                    else if ( kind == 4 ) // CLZ: count from the most significant bit
+                    {
+                        for ( unsigned bit = width; bit && !(source & (1ull << (bit-1))); bit-- ) expected++;
+                    }
+                    else // REV16/REV32/REV64: reverse bytes within each container
+                    {
+                        unsigned container = 1u << kind;
+                        for ( unsigned byte = 0; byte < width/8; byte++ )
+                        {
+                            unsigned from = (byte / container)*container + container - 1 - byte%container;
+                            expected |= ((source >> (from*8)) & 255) << (byte*8);
+                        }
+                    }
+                    check( cpu.run() == 2 );
+                    check( cpu.regs[d] == (d == 31 ? 4096 : expected) );
+                    check( cpu.fN && !cpu.fZ && cpu.fC && cpu.fV );
+                    scalar_cases++;
+                }
+    printf( "%u scalar bit/count/reverse cases passed\n", scalar_cases );
     for ( size_t size : { 1, 2, 4, 8, 16 } )
         for ( size_t source_offset = 0; source_offset < 16; source_offset++ )
             for ( size_t destination_offset = 0; destination_offset < 16; destination_offset++ )

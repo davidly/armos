@@ -1,4 +1,4 @@
-"""Exhaust valid mask encodings, bitfield ranges, and unaligned small copies."""
+"""Check scalar bit operations, mask encodings, bitfield ranges, and small copies."""
 import os
 from pathlib import Path
 import shlex
@@ -23,6 +23,7 @@ class IntegerDecodeTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('14040 scalar bit/count/reverse cases passed', result.stdout)
                 self.assertIn('11328 logical masks and 122880 unsigned bitfield cases passed', result.stdout)
 
 

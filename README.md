@@ -351,4 +351,6 @@ CPU-engine test in both release and debug modes. It checks all 11,328 valid
 logical-immediate encodings, 122,880 unsigned bitfield cases (32/64-bit widths,
 zero registers, destination aliases, and preserved flags), and unaligned small
 copies with destination canaries. The mask and bitfield oracles construct results
-bit by bit. Set `CXX` to select a different host C++ compiler.
+bit by bit. It also checks 14,040 scalar CLZ, RBIT, REV16, REV32, and REV64
+cases, including every one-hot bit and its complement, random inputs, register
+aliases, and preserved flags. Set `CXX` to select a different host C++ compiler.

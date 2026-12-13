@@ -123,7 +123,7 @@ static uint32_t count_leading_zeroes32( uint32_t x )
         return 31 - lz;
     return 32;
 #elif defined( __GNUC__ ) || defined( __clang__ )
-    return __builtin_clz( x );
+    return x ? __builtin_clz( x ) : 32;
 #else
     uint32_t count = 0;
     while ( x )
@@ -135,6 +135,24 @@ static uint32_t count_leading_zeroes32( uint32_t x )
     return 32 - count;
 #endif
 } //count_leading_zeroes32
+
+static uint32_t count_leading_zeroes64( uint64_t x )
+{
+#if defined( __GNUC__ ) || defined( __clang__ )
+    return x ? __builtin_clzll( x ) : 64;
+#else
+    uint32_t high = (uint32_t) ( x >> 32 );
+    return high ? count_leading_zeroes32( high ) : 32 + count_leading_zeroes32( (uint32_t) x );
+#endif
+}
+
+static uint64_t reverse_bits64( uint64_t x )
+{
+    x = ( ( x >> 1 ) & 0x5555555555555555ull ) | ( ( x & 0x5555555555555555ull ) << 1 );
+    x = ( ( x >> 2 ) & 0x3333333333333333ull ) | ( ( x & 0x3333333333333333ull ) << 2 );
+    x = ( ( x >> 4 ) & 0x0f0f0f0f0f0f0f0full ) | ( ( x & 0x0f0f0f0f0f0f0f0full ) << 4 );
+    return flip_endian64( x );
+}
 
 #ifdef _WIN32
 __declspec(noinline)
@@ -5343,10 +5361,6 @@ uint64_t Arm64::run( void )
             case 0xda: // REV <Xd>, <Xn>  ;  CSINV <Xd>, <Xn>, <Xm>, <cond>  ;  RBIT <Xd>, <Xn>  ;  CLZ <Xd>, <Xn>  ;  CSNEG <Xd>, <Xn>, <Xm>, <cond>  ;  SBC <Xd>, <Xn>, <Xm> ; REV16 <Xd>, <Xn>
             {
                 uint64_t xregs = ( 0 != ( 0x80 & hi8 ) );
-                uint64_t opc = opbits( 10, 2 ); // 2 or 3 for container size
-                uint64_t data_size = ( 32ull << opbit( 31 ) );
-                uint64_t container_size = ( 8ull << opc );
-                uint64_t containers = data_size / container_size;
                 uint64_t bits23_21 = opbits( 21, 3 );
                 uint64_t bits23_10 = opbits( 10, 14 );
                 uint64_t bits15_10 = opbits( 10, 6 );
@@ -5359,14 +5373,8 @@ uint64_t Arm64::run( void )
 
                 if ( 0x3001 == bits23_10 ) // rev16
                 {
-                    // extract each container by shifting it down to bit 0, not by masking it out
-                    // in place and casting straight to uint16_t (as this used to do), which
-                    // truncated away every container except c==0
-                    for ( uint64_t c = 0; c < containers; c++ )
-                    {
-                        uint16_t chunk = (uint16_t) ( nval >> ( c * container_size ) );
-                        result |= ( (uint64_t) flip_endian16( chunk ) ) << ( c * container_size );
-                    }
+                    result = ( ( nval & 0x00ff00ff00ff00ffull ) << 8 )
+                           | ( ( nval >> 8 ) & 0x00ff00ff00ff00ffull );
                 }
                 else if ( 4 == bits23_21 ) // csinv / csneg
                 {
@@ -5389,41 +5397,20 @@ uint64_t Arm64::run( void )
                 {
                     if ( 0 == bits15_10 ) // rbit
                     {
-                        uint64_t limit = xregs ? 64 : 32;
-                        for ( uint64_t bit = 0; bit < limit; bit++ )
-                        {
-                            result <<= 1;
-                            if ( nval & 1 )
-                                result |= 1;
-                            nval >>= 1;
-                        }
+                        result = reverse_bits64( nval );
+                        if ( !xregs )
+                            result >>= 32;
                     }
-                    else if ( 2 == bits15_10 || 3 == bits15_10 ) // rev
+                    else if ( 2 == bits15_10 ) // REV32 reverses bytes within each 32-bit word
                     {
-                        // same shift-then-truncate fix as rev16 above, for the same reason
-                        for ( uint64_t c = 0; c < containers; c++ )
-                        {
-                            uint64_t shifted = nval >> ( c * container_size );
-                            if ( 32 == container_size )
-                                result |= ( (uint64_t) flip_endian32( (uint32_t) shifted ) ) << ( c * container_size );
-                            else
-                                result |= flip_endian64( shifted ) << ( c * container_size );
-                        }
-                    }
-                    else if ( 4 == bits15_10 ) // clz
-                    {
-                        if ( ! xregs )
-                            nval = (uint32_t) nval;
-                        while ( nval )
-                        {
-                            result++;
-                            nval >>= 1;
-                        }
+                        result = flip_endian32( (uint32_t) nval );
                         if ( xregs )
-                            result = 64 - result;
-                        else
-                            result = 32 - result;
+                            result |= (uint64_t) flip_endian32( (uint32_t) ( nval >> 32 ) ) << 32;
                     }
+                    else if ( 3 == bits15_10 ) // REV64
+                        result = xregs ? flip_endian64( nval ) : 0;
+                    else if ( 4 == bits15_10 ) // CLZ, including the all-zero source
+                        result = xregs ? count_leading_zeroes64( nval ) : count_leading_zeroes32( (uint32_t) nval );
                     else
                         unhandled();
                 }

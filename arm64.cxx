@@ -8766,6 +8766,11 @@ uint64_t Arm64::run( void )
                     }
                     else if ( 0 == bits23_21 && !bit15 && 1 == bits14_11 && bit10 ) // DUP <Vd>.<T>, <R><n>
                     {
+                        if ( 0 == ( imm5 & 0xf ) )
+                        {
+                            unhandled();
+                            break;
+                        }
                         uint64_t size = lowest_set_bit_nz( imm5 & 0xf );
                         uint64_t esize = 8ull << size;
                         uint64_t elements = datasize / esize;
@@ -8781,6 +8786,11 @@ uint64_t Arm64::run( void )
                     }
                     else if ( 0 == bits23_21 && !bit15 && 0 == bits14_11 && bit10 ) // DUP <Vd>.<T>, <Vn>.<Ts>[<index>]
                     {
+                        if ( 0 == ( imm5 & 0xf ) )
+                        {
+                            unhandled();
+                            break;
+                        }
                         uint64_t size = lowest_set_bit_nz( imm5 & 0xf );
                         uint64_t index = get_bits( imm5, size + 1, 4 - ( size + 1 ) + 1 );
                         uint64_t esize = 8ull << size;
@@ -8788,7 +8798,7 @@ uint64_t Arm64::run( void )
                         uint64_t elements = datasize / esize;
                         uint64_t element = 0;
                         //tracer.Trace( "index %llu, indbytes %llu, ebytes: %llu, elements %llu\n", index, indbytes, ebytes, elements );
-                        mcpy( &element, vreg_ptr( n, index * ebytes ), ebytes );
+                        memcpy( &element, vreg_ptr( n, index * ebytes ), ebytes );
                         for ( uint64_t e = 0; e < elements; e++ )
                             mcpy( vreg_ptr( d, e * ebytes ), &element, ebytes );
                     }

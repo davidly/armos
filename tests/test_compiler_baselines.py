@@ -75,6 +75,10 @@ class CompilerReferences(unittest.TestCase):
         p = self.binary('guest', ['GCC: (Buildroot custom) 14.3.0', 'GCC: (GNU) 14.3.0'])
         self.assertEqual(m.elf_compiler(p), 'GCC 14.3.0')
 
+    def test_arm_gnu_version_with_build_date(self):
+        p = self.binary('guest', ['GCC: (Arm GNU Toolchain 14.3.Rel1 (Build arm-14.174)) 14.3.1 20250623'])
+        self.assertEqual(m.elf_compiler(p), 'GCC 14.3.1')
+
     def test_missing_ambiguous_and_malformed_metadata_fail(self):
         for comments in [[], ['unrelated string'], ['clang version 17.0.3', 'clang version 21.1.8'],
                          ['GCC: (GNU) 13.2.0', 'GCC: (GNU) 14.3.0']]:

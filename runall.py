@@ -333,9 +333,9 @@ def elf_compiler(path):
     clang = sorted(set(x for x in comments if re.search(r'\bclang version \d', x)))
     if len(clang) == 1: return clang[0]
     if clang: raise ValueError('Ambiguous guest Clang versions: ' + str(path))
-    gcc = sorted(set(re.search(r'^GCC: .*? (\d+\.\d+(?:\.\d+)?)$', x)[1]
-                     for x in comments if re.search(r'^GCC: .*? (\d+\.\d+(?:\.\d+)?)$', x)))
-    if len(gcc) == 1: return 'GCC ' + gcc[0]
+    gcc_version = re.compile(r'^GCC: .*? (\d+\.\d+(?:\.\d+)?)(?: \d{8})?$')
+    gcc = {match[1] for comment in comments if (match := gcc_version.fullmatch(comment))}
+    if len(gcc) == 1: return 'GCC ' + next(iter(gcc))
     raise ValueError('Missing or ambiguous guest compiler version: ' + str(path))
 
 

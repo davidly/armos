@@ -1,9 +1,15 @@
 // Check scalar bit operations, every valid logical mask, and unsigned bitfield ranges.
 #include "arm64.cxx"
 CDJLTrace tracer;
+struct RejectedInstruction {};
+static bool expect_rejection = false;
 void emulator_invoke_svc( Arm64 & cpu ) { cpu.end_emulation(); }
 const char * emulator_symbol_lookup( uint64_t, uint64_t & offset ) { offset = 0; return ""; }
-void emulator_hard_termination( Arm64 &, const char * message, uint64_t value ) { fprintf( stderr, "%s %llx\n", message, (unsigned long long) value ); exit( 1 ); }
+void emulator_hard_termination( Arm64 &, const char * message, uint64_t value )
+{
+    if ( expect_rejection && 0 == strcmp( message, "opcode not handled:" ) ) throw RejectedInstruction();
+    fprintf( stderr, "%s %llx\n", message, (unsigned long long) value ); exit( 1 );
+}
 static void check( bool ok ) { if ( !ok ) { fputs( "integer decode mismatch\n", stderr ); exit( 1 ); } }
 static void put( std::vector<uint8_t> & mem, size_t offset, uint32_t instruction )
 { for ( unsigned b = 0; b < 4; b++ ) mem[offset+b] = (uint8_t) (instruction >> (8*b)); }
@@ -63,7 +69,7 @@ int main()
     }
     unsigned scalar_cases = 0;
     for ( unsigned width = 32; width <= 64; width += 32 )
-        for ( unsigned kind = 0; kind < 5; kind++ )
+        for ( unsigned kind = 0; kind < 6; kind++ )
             for ( uint64_t value : scalar_values )
                 for ( unsigned mode = 0; mode < 4; mode++ )
                 {
@@ -77,6 +83,11 @@ int main()
                     {
                         for ( unsigned bit = 0; bit < width; bit++ )
                             if ( (source >> bit) & 1 ) expected |= 1ull << (width - 1 - bit);
+                    }
+                    else if ( kind == 5 ) // CLS: compare each leading bit to the sign bit
+                    {
+                        const bool sign = ( 0 != ( source & ( 1ull << (width-1) ) ) );
+                        for ( unsigned bit = width-1; bit && ( ( 0 != ( source & (1ull << (bit-1)) ) ) == sign ); bit-- ) expected++;
                     }
                     else if ( kind == 4 ) // CLZ: count from the most significant bit
                     {
@@ -97,6 +108,37 @@ int main()
                     scalar_cases++;
                 }
     printf( "%u scalar bit/count/reverse cases passed\n", scalar_cases );
+    const uint32_t reserved[] = {
+        0x0ee20420, 0x2ee22420, 0x0ee21420, // halving: no 64-bit elements
+        0x0ee24020, 0x2ee26020,             // narrowing: no 128-bit sources
+        0x0ee27020, 0x2ee25020, 0x0ee22020, // widening: no 64-bit sources
+        0x0ee04820, 0x2ee04820,             // vector CLS/CLZ: no 64-bit elements
+        0x7f0b5420, 0x7f0d4420,             // scalar inserts: only D registers
+        0x2f435420, 0x2f7d4420,             // vector inserts: 1D is reserved
+        0x68410440                          // non-temporal LDPSW is reserved
+    };
+    for ( uint32_t instruction : reserved )
+    {
+        put( memory, 0, instruction );
+        const std::vector<uint8_t> before = memory;
+        cpu.pc = 0; cpu.regs[31] = 4096; cpu.fpsr = 1ull << 27;
+        cpu.fN = true; cpu.fZ = false; cpu.fC = true; cpu.fV = true;
+        for ( unsigned r = 0; r < 32; r++ )
+        {
+            cpu.vregs[r].set64( 0, 0x123456789abcdef0ull + r );
+            cpu.vregs[r].set64( 1, 0xfedcba9876543210ull - r );
+        }
+        bool rejected = false;
+        expect_rejection = true;
+        try { cpu.run(); } catch ( RejectedInstruction & ) { rejected = true; }
+        expect_rejection = false;
+        check( rejected && memory == before && cpu.pc == 0 && cpu.regs[31] == 4096 );
+        check( cpu.fN && !cpu.fZ && cpu.fC && cpu.fV && cpu.fpsr == (1ull << 27) );
+        for ( unsigned r = 0; r < 32; r++ )
+            check( cpu.vregs[r].get64( 0 ) == 0x123456789abcdef0ull + r &&
+                   cpu.vregs[r].get64( 1 ) == 0xfedcba9876543210ull - r );
+    }
+    puts( "15 reserved compiler instruction encodings rejected" );
     for ( size_t size : { 1, 2, 4, 8, 16 } )
         for ( size_t source_offset = 0; source_offset < 16; source_offset++ )
             for ( size_t destination_offset = 0; destination_offset < 16; destination_offset++ )

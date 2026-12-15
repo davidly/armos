@@ -189,6 +189,7 @@ struct Arm64
     uint64_t op; // opcode of the current instruction being executed. only need uint32_t, but faster like this given usage.
 
     void unhandled( void );
+    void simd_integer( unsigned kind, bool trace );
 
     __inline_perf uint64_t opbits( uint64_t lowbit, uint64_t len ) const
     {

@@ -938,6 +938,187 @@ static char get_fcvt_precision( uint64_t x )
     return ( 0 == x ) ? 's' : ( 1 == x ) ? 'd' : ( 3 == x ) ? 'h' : '?';
 } //get_fcvt_precision
 
+// Additional baseline integer SIMD forms. Keep recognition separate from execution so
+// unrelated instructions in these large opcode groups only pay for a few mask tests.
+enum SimpleSIMD { simd_none, simd_halving, simd_high_narrow, simd_abs_long, simd_sub_long, simd_cls, simd_clz, simd_insert };
+
+static __inline_perf unsigned simple_simd_kind( uint32_t raw )
+{
+    if ( ( raw & 0xfc00u ) > 0x7000u )
+        return simd_none; // leave common ADD/MUL and FP vector operations on their original path
+    const uint32_t three = raw & 0x9f20fc00u; // ignore Q, U, size and registers
+    if ( ( 0x0e200400u == three && !( raw & 0x20000000u ) ) ||
+         0x0e201400u == three || 0x0e202400u == three )
+        return simd_halving; // UHADD already has a handler
+    if ( 0x0e204000u == three || 0x0e206000u == three )
+        return simd_high_narrow;
+    if ( 0x0e202000u == three && !( raw & 0x20000000u ) )
+        return simd_sub_long;
+    if ( 0x0e205000u == three || 0x0e207000u == three )
+        return simd_abs_long;
+    if ( 0x0e204800u == ( raw & 0x9f3ffc00u ) )
+        return ( raw & 0x20000000u ) ? simd_clz : simd_cls;
+    const uint32_t shift = raw & 0xbf80fc00u;
+    if ( 0 != ( raw & 0x00780000u ) && // immh == 0 belongs to modified immediates
+         ( 0x2f004400u == shift || 0x2f005400u == shift ||
+           0x3f004400u == shift || 0x3f005400u == shift ) )
+        return simd_insert;
+    return simd_none;
+}
+
+static uint64_t leading_sign_bits( uint64_t value, unsigned width )
+{
+    const uint64_t mask = one_bits( width );
+    value &= mask;
+    if ( value & ( 1ull << ( width - 1 ) ) )
+        value ^= mask;
+    return count_leading_zeroes64( value ) - ( 64 - width ) - 1;
+}
+
+static uint64_t integer_lane( vec16_t & value, unsigned width, uint64_t lane )
+{
+    if ( 8 == width ) return value.get8( lane );
+    if ( 16 == width ) return value.get16( lane );
+    if ( 32 == width ) return value.get32( lane );
+    return value.get64( lane );
+}
+
+static void set_integer_lane( vec16_t & value, unsigned width, uint64_t lane, uint64_t bits )
+{
+    if ( 8 == width ) value.set8( lane, (uint8_t) bits );
+    else if ( 16 == width ) value.set16( lane, (uint16_t) bits );
+    else if ( 32 == width ) value.set32( lane, (uint32_t) bits );
+    else value.set64( lane, bits );
+}
+
+void Arm64::simd_integer( unsigned kind, bool trace )
+{
+    const uint64_t d = opbits( 0, 5 ), n = opbits( 5, 5 ), m = opbits( 16, 5 );
+    const bool q = opbit( 30 ), u = opbit( 29 );
+    const unsigned opcode = (unsigned) opbits( 10, 6 );
+    unsigned width = 8u << opbits( 22, 2 );
+    const unsigned datasize = q ? 128 : 64;
+    const char * name = "";
+    bool subtract = false, round = false, accumulate = false, scalar = false;
+    unsigned shift = 0;
+    if ( simd_insert == kind )
+    {
+        const uint64_t immh = opbits( 19, 4 );
+        width = 8u << ( 63 - count_leading_zeroes64( immh ) );
+        scalar = opbit( 28 );
+        if ( ( scalar && 64 != width ) || ( !scalar && 64 == width && !q ) )
+            unhandled();
+        const unsigned imm = (unsigned) opbits( 16, 7 );
+        const bool left = opbit( 12 );
+        shift = left ? imm - width : 2 * width - imm;
+        name = left ? "sli" : "sri";
+    }
+    else
+    {
+        if ( width > 32 ) // all these integer forms reserve size == 3
+            unhandled();
+        if ( simd_halving == kind )
+        {
+            subtract = ( 9 == opcode );
+            round = ( 5 == opcode );
+            name = subtract ? ( u ? "uhsub" : "shsub" ) : round ? ( u ? "urhadd" : "srhadd" ) : "shadd";
+        }
+        else if ( simd_high_narrow == kind )
+        {
+            subtract = ( 0x18 == opcode );
+            round = u;
+            name = subtract ? ( round ? "rsubhn" : "subhn" ) : ( round ? "raddhn" : "addhn" );
+        }
+        else if ( simd_sub_long == kind )
+            name = "ssubl";
+        else if ( simd_abs_long == kind )
+        {
+            accumulate = ( 0x14 == opcode );
+            name = accumulate ? ( u ? "uabal" : "sabal" ) : ( u ? "uabdl" : "sabdl" );
+        }
+        else
+            name = simd_clz == kind ? "clz" : "cls";
+    }
+    if ( trace )
+    {
+        const char element = get_byte_len( width / 8 );
+        if ( simd_insert == kind )
+        {
+            if ( scalar ) tracer.Trace( "%s d%llu, d%llu, #%u\n", name, d, n, shift );
+            else tracer.Trace( "%s v%llu.%u%c, v%llu.%u%c, #%u\n", name, d, datasize / width, element, n, datasize / width, element, shift );
+        }
+        else if ( simd_cls == kind || simd_clz == kind )
+            tracer.Trace( "%s v%llu.%u%c, v%llu.%u%c\n", name, d, datasize / width, element, n, datasize / width, element );
+        else if ( simd_high_narrow == kind )
+            tracer.Trace( "%s%s v%llu.%u%c, v%llu.%u%c, v%llu.%u%c\n", name, q ? "2" : "", d, datasize / width, element, n, 64 / width, get_byte_len( width / 4 ), m, 64 / width, get_byte_len( width / 4 ) );
+        else if ( simd_abs_long == kind || simd_sub_long == kind )
+            tracer.Trace( "%s%s v%llu.%u%c, v%llu.%u%c, v%llu.%u%c\n", name, q ? "2" : "", d, 64 / width, get_byte_len( width / 4 ), n, datasize / width, element, m, datasize / width, element );
+        else
+            tracer.Trace( "%s v%llu.%u%c, v%llu.%u%c, v%llu.%u%c\n", name, d, datasize / width, element, n, datasize / width, element, m, datasize / width, element );
+        return;
+    }
+
+    // Read every source before assigning Vd, including aliased accumulators and table inputs.
+    vec16_t target;
+    if ( simd_high_narrow == kind && q )
+        target = vregs[ d ]; // the ...2 forms preserve the low 64 bits
+    unsigned elements = ( simd_high_narrow == kind || simd_abs_long == kind || simd_sub_long == kind ) ? 64 / width : scalar ? 1 : datasize / width;
+    for ( unsigned e = 0; e < elements; e++ )
+    {
+        unsigned result_width = width, result_lane = e;
+        uint64_t value = 0;
+        if ( simd_high_narrow == kind )
+        {
+            const uint64_t a = integer_lane( vregs[ n ], 2 * width, e );
+            const uint64_t b = integer_lane( vregs[ m ], 2 * width, e );
+            // Unsigned wrap also handles the 64-bit source size without signed overflow.
+            value = ( ( subtract ? a - b : a + b ) + ( round ? 1ull << ( width - 1 ) : 0 ) ) >> width;
+            result_lane += q ? elements : 0;
+        }
+        else if ( simd_abs_long == kind || simd_sub_long == kind )
+        {
+            const unsigned source_lane = e + ( q ? elements : 0 );
+            const uint64_t a = integer_lane( vregs[ n ], width, source_lane );
+            const uint64_t b = integer_lane( vregs[ m ], width, source_lane );
+            if ( u ) value = a > b ? a - b : b - a;
+            else
+            {
+                const int64_t diff = (int64_t) sign_extend( a, width - 1 ) - (int64_t) sign_extend( b, width - 1 );
+                value = simd_sub_long == kind ? (uint64_t) diff : (uint64_t) ( diff < 0 ? -diff : diff );
+            }
+            result_width = 2 * width;
+            if ( accumulate ) value += integer_lane( vregs[ d ], result_width, e );
+        }
+        else
+        {
+            const uint64_t a = integer_lane( vregs[ n ], width, e );
+            if ( simd_cls == kind ) value = leading_sign_bits( a, width );
+            else if ( simd_clz == kind ) value = count_leading_zeroes64( a ) - ( 64 - width );
+            else if ( simd_insert == kind )
+            {
+                const uint64_t mask = one_bits( width );
+                const bool left = opbit( 12 );
+                const uint64_t field = left ? ( mask << shift ) & mask : shift == width ? 0 : mask >> shift;
+                const uint64_t inserted = shift == width ? 0 : left ? a << shift : a >> shift;
+                value = ( integer_lane( vregs[ d ], width, e ) & ~field ) | ( inserted & field );
+            }
+            else
+            {
+                const uint64_t b = integer_lane( vregs[ m ], width, e );
+                const int64_t av = u ? (int64_t) a : (int64_t) sign_extend( a, width - 1 );
+                const int64_t bv = u ? (int64_t) b : (int64_t) sign_extend( b, width - 1 );
+                const int64_t sum = ( subtract ? av - bv : av + bv ) + ( round ? 1 : 0 );
+                // The lanes are at most 32 bits; logical shifting a two's-complement
+                // negative value gives the same low lane bits as arithmetic halving.
+                value = (uint64_t) sum >> 1;
+            }
+        }
+        set_integer_lane( target, result_width, result_lane, value );
+    }
+    vregs[ d ] = target;
+    trace_vregs();
+}
+
 void Arm64::trace_state()
 {
     if ( !tracer.IsEnabled() ) // can happen when an app enables instruction tracing via a syscall but overall tracing is turned off.
@@ -971,7 +1152,10 @@ void Arm64::trace_state()
     tracer.Trace( "pc %8llx %s%s op %08llx %s ==> ", pc, symbol_name, symbol_offset_str, op, flags );
 
     uint8_t hi8 = (uint8_t) ( op >> 24 );
-    switch ( hi8 )
+    const unsigned simple = simple_simd_kind( (uint32_t) op );
+    if ( simple )
+        simd_integer( simple, true );
+    else switch ( hi8 )
     {
         case 0: // UDF
         {
@@ -1259,6 +1443,7 @@ void Arm64::trace_state()
         case 0xad: // STP <Qt1>, <Qt2>, [<Xn|SP>, #<imm>]!    ;    STP <Qt1>, <Qt2>, [<Xn|SP>{, #<imm>}]    ;    LDP <Qt1>, <Qt2>, [<Xn|SP>, #<imm>]!    ;    LDP <Qt1>, <Qt2>, [<Xn|SP>{, #<imm>}]
         {
             uint64_t opc = opbits( 30, 2 );
+            if ( opc > 2 ) unhandled();
             char vector_width = ( 0 == opc ) ? 's' : ( 1 == opc ) ? 'd' : 'q';
             uint64_t imm7 = opbits( 15, 7 );
             uint64_t t2 = opbits( 10, 5 );
@@ -1269,12 +1454,15 @@ void Arm64::trace_state()
 
             bool preIndex = ( ( 0xd == ( hi8 & 0xf ) ) && bit23 );
             bool postIndex = ( ( 0xc == ( hi8 & 0xf ) ) && bit23 );
-            bool signedOffset = ( ( 0xd == ( hi8 & 0xf ) ) && !bit23 );
+            bool nonTemporal = ( ( 0xc == ( hi8 & 0xf ) ) && !bit23 );
+            bool signedOffset = !bit23;
 
             uint64_t scale = 2 + opc;
             int64_t offset = sign_extend( imm7, 6 ) * ( 1ll << scale );
 
-            if ( L )
+            if ( nonTemporal )
+                tracer.Trace( "%s %c%llu, %c%llu, [%s, #%lld]\n", L ? "ldnp" : "stnp", vector_width, t1, vector_width, t2, reg_or_sp( n, true ), offset );
+            else if ( L )
             {
                 if ( postIndex )
                    tracer.Trace( "ldp %c%llu, %c%llu, [%s], #%lld //po\n", vector_width, t1, vector_width, t2, reg_or_sp( n, true ), offset );
@@ -1694,6 +1882,8 @@ void Arm64::trace_state()
                     tracer.Trace( "rev %s, %s\n", reg_or_zr( d, xregs ), reg_or_zr( n, xregs ) );
                 else if ( 4 == bits15_10 ) // clz
                     tracer.Trace( "clz %s, %s\n", reg_or_zr( d, xregs ), reg_or_zr( n, xregs ) );
+                else if ( 0x3005 == bits23_10 )
+                    tracer.Trace( "cls %s, %s\n", reg_or_zr( d, xregs ), reg_or_zr( n, xregs ) );
                 else
                     unhandled();
             }
@@ -2015,14 +2205,16 @@ void Arm64::trace_state()
             uint64_t n = opbits( 5, 5 );
             int64_t imm7 = sign_extend( opbits( 15, 7 ), 6 ) * ( xregs ? 8 : 4 );
             uint64_t variant = opbits( 23, 2 );
-            if ( 0 == variant )
+            if ( 0 == variant && ( hi8 & 0x40 ) )
                 unhandled();
 
             bool postIndex = ( 1 == variant );
             bool preIndex = ( 3 == variant );
-            bool signedOffset = ( 2 == variant );
+            bool signedOffset = ( 0 == variant || 2 == variant );
 
-            if ( 0 == opbit( 22 ) ) // bit 22 is 0 for stp
+            if ( 0 == variant )
+                tracer.Trace( "%s %s, %s, [%s, #%lld]\n", opbit( 22 ) ? "ldnp" : "stnp", reg_or_zr( t1, xregs ), reg_or_zr( t2, xregs ), reg_or_sp( n, true ), imm7 );
+            else if ( 0 == opbit( 22 ) ) // bit 22 is 0 for stp
             {
                 if ( 0x68 == hi8 || 0x69 == hi8 ) // these are ldpsw variants
                     unhandled();
@@ -2988,19 +3180,20 @@ void Arm64::trace_state()
                 const char * pT = get_ld1_vector_T( size, Q );
                 tracer.Trace( "zip%c v%llu.%s, v%llu.%s, v%llu.%s\n", ( 0x1e == bits14_10 ) ? '2' : '1', d, pT, n, pT, m, pT );
             }
-            else if ( 0 == bits23_21 && !bit15 && 0 == bits12_10 ) // TBL <Vd>.<Ta>, { <Vn>.16B, <Vn+1>.16B, <Vn+2>.16B, <Vn+3>.16B }, <Vm>.<Ta>
+            else if ( 0 == bits23_21 && !bit15 && 0 == ( bits12_10 & 3 ) ) // TBL / TBX <Vd>.<Ta>, { <Vn>.16B, <Vn+1>.16B, <Vn+2>.16B, <Vn+3>.16B }, <Vm>.<Ta>
             {
+                const char * name = opbit( 12 ) ? "tbx" : "tbl";
                 uint64_t m = opbits( 16, 5 );
                 const char * pT = Q ? "16b" : "8b";
                 uint64_t len = opbits( 13, 2 );
                 if ( 0 == len )
-                    tracer.Trace( "tbl v%llu.%s, {v%llu.16b}, v%llu.%s\n", d, pT, n, m, pT );
+                    tracer.Trace( "%s v%llu.%s, {v%llu.16b}, v%llu.%s\n", name, d, pT, n, m, pT );
                 else if ( 1 == len )
-                    tracer.Trace( "tbl v%llu.%s, {v%llu.16b, v%llu.16b}, v%llu.%s\n", d, pT, n, n + 1, m, pT );
+                    tracer.Trace( "%s v%llu.%s, {v%llu.16b, v%llu.16b}, v%llu.%s\n", name, d, pT, n, ( n + 1 ) % 32, m, pT );
                 else if ( 2 == len )
-                    tracer.Trace( "tbl v%llu.%s, {v%llu.16b, v%llu.16b, v%llu.16b }, v%llu.%s\n", d, pT, n, n + 1, n + 2, m, pT );
+                    tracer.Trace( "%s v%llu.%s, {v%llu.16b, v%llu.16b, v%llu.16b }, v%llu.%s\n", name, d, pT, n, ( n + 1 ) % 32, ( n + 2 ) % 32, m, pT );
                 else if ( 3 == len )
-                    tracer.Trace( "tbl v%llu.%s, {v%llu.16b, v%llu.16b, v%llu.16b, v%llu.16b }, v%llu.%s\n", d, pT, n, n + 1, n + 2, n + 3, m, pT );
+                    tracer.Trace( "%s v%llu.%s, {v%llu.16b, v%llu.16b, v%llu.16b, v%llu.16b }, v%llu.%s\n", name, d, pT, n, ( n + 1 ) % 32, ( n + 2 ) % 32, ( n + 3 ) % 32, m, pT );
             }
             else if ( !bit21 && !bit15 && 0xd == bits14_11 && !bit10 ) // TRN2 <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
             {
@@ -4719,6 +4912,7 @@ uint64_t Arm64::run( void )
             case 0xad: // STP <Qt1>, <Qt2>, [<Xn|SP>, #<imm>]!    ;    STP <Qt1>, <Qt2>, [<Xn|SP>{, #<imm>}]    ;    LDP <Qt1>, <Qt2>, [<Xn|SP>, #<imm>]!    ;    LDP <Qt1>, <Qt2>, [<Xn|SP>{, #<imm>}]
             {
                 uint64_t opc = opbits( 30, 2 );
+                if ( opc > 2 ) unhandled();
                 uint64_t imm7 = opbits( 15, 7 );
                 uint64_t t2 = opbits( 10, 5 );
                 uint64_t n = opbits( 5, 5 );
@@ -4728,7 +4922,7 @@ uint64_t Arm64::run( void )
 
                 bool preIndex = ( ( 0xd == ( hi8 & 0xf ) ) && bit23 );
                 bool postIndex = ( ( 0xc == ( hi8 & 0xf ) ) && bit23 );
-                bool signedOffset = ( ( 0xd == ( hi8 & 0xf ) ) && !bit23 );
+                bool signedOffset = !bit23;
 
                 uint64_t scale = 2 + opc;
                 int64_t offset = sign_extend( imm7, 6 ) * ( 1ll << scale );
@@ -4769,6 +4963,12 @@ uint64_t Arm64::run( void )
                 // MUL <Vd>.<T>, <Vn>.<T>, <Vm>.<Ts>[<index>] ;   URSRA <Vd>.<T>, <Vn>.<T>, #<shift>  ;    USRA <Vd>.<T>, <Vn>.<T>, #<shift>
                 // ORR <Vd>.<T>, #<imm8>{, LSL #<amount>}    ;    MOVI <Vd>.<T>, #<imm8>, MSL #<amount>
             {
+                const unsigned simple = simple_simd_kind( (uint32_t) op );
+                if ( simple )
+                {
+                    simd_integer( simple, false );
+                    break;
+                }
                 uint64_t cmode = opbits( 12, 4 );
                 uint64_t abc = opbits( 16, 3 );
                 uint64_t defgh = opbits( 5, 5 );
@@ -4842,6 +5042,8 @@ uint64_t Arm64::run( void )
                         }
                         else
                             unhandled();
+                        if ( !Q )
+                            vregs[ d ].set64( 1, 0 );
                     }
                     else if ( !bit12 || ( 0xc == ( cmode & 0xe ) ) ) // movi
                     {
@@ -5411,6 +5613,8 @@ uint64_t Arm64::run( void )
                         result = xregs ? flip_endian64( nval ) : 0;
                     else if ( 4 == bits15_10 ) // CLZ, including the all-zero source
                         result = xregs ? count_leading_zeroes64( nval ) : count_leading_zeroes32( (uint32_t) nval );
+                    else if ( 0x3005 == bits23_10 ) // CLS excludes the sign bit itself
+                        result = leading_sign_bits( nval, xregs ? 64 : 32 );
                     else
                         unhandled();
                 }
@@ -5824,12 +6028,12 @@ uint64_t Arm64::run( void )
                 uint64_t n = opbits( 5, 5 );
                 int64_t imm7 = sign_extend( opbits( 15, 7 ), 6 ) * ( xregs ? 8 : 4 );
                 uint64_t variant = opbits( 23, 2 );
-                if ( 0 == variant )
+                if ( 0 == variant && ( hi8 & 0x40 ) )
                     unhandled();
 
                 bool postIndex = ( 1 == variant );
                 bool preIndex = ( 3 == variant );
-                bool signedOffset = ( 2 == variant );
+                bool signedOffset = ( 0 == variant || 2 == variant );
                 uint64_t address = regs[ n ];
                 if ( preIndex )
                     address += imm7;
@@ -6317,6 +6521,12 @@ uint64_t Arm64::run( void )
                                   // UQXTN{2} <Vd>.<Tb>, <Vn>.<Ta>        ;    FCMGT <Vd>.<T>, <Vn>.<T>, <Vm>.<T>   ;    FCMGE <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
                                   // CMGE <Vd>.<T>, <Vn>.<T>, #0          ;    REV32 <Vd>.<T>, <Vn>.<T>
             {
+                const unsigned simple = simple_simd_kind( (uint32_t) op );
+                if ( simple )
+                {
+                    simd_integer( simple, false );
+                    break;
+                }
                 uint64_t Q = opbit( 30 );
                 uint64_t m = opbits( 16, 5 );
                 uint64_t n = opbits( 5, 5 );
@@ -7481,6 +7691,12 @@ uint64_t Arm64::run( void )
                                   // SQXTN{2} <Vd>.<Tb>, <Vn>.<Ta>       ;    CMGT <Vd>.<T>, <Vn>.<T>, #0       ;   CMTST <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
                                   // FMIN <Vd>.<T>, <Vn>.<T>, <Vm>.<T>   ;    FCMEQ <Vd>.<T>, <Vn>.<T>, <Vm>.<T> ;  REV16 <Vd>.<T>, <Vn>.<T>
             {
+                const unsigned simple = simple_simd_kind( (uint32_t) op );
+                if ( simple )
+                {
+                    simd_integer( simple, false );
+                    break;
+                }
                 uint64_t Q = opbit( 30 );
                 uint64_t imm5 = opbits( 16, 5 );
                 uint64_t bit15 = opbit( 15 );
@@ -8539,12 +8755,12 @@ uint64_t Arm64::run( void )
                         if ( 0 != size )
                             unhandled();
 
-                        uint64_t elements = ( 0 == Q ) ? 1 : 2;
-                        uint64_t bitcount = 0;
-                        for ( uint64_t x = 0; x < elements; x++ )
-                            bitcount += bit_count( vregs[ n ].get64( x ) );
-                        vregs[ d ].set64( 0, bitcount );
-                        vregs[ d ].set64( 1, 0 );
+                        // CNT counts each byte independently; reductions such as ADDV or
+                        // UADDLP are separate instructions. Preserve sources when Vd == Vn.
+                        vec16_t target;
+                        for ( uint64_t e = 0; e < ( Q ? 16u : 8u ); e++ )
+                            target.set8( e, (uint8_t) bit_count( vregs[ n ].get8( e ) ) );
+                        vregs[ d ] = target;
                     }
                     else if ( ( 0x4e == hi8 || 0x0e == hi8 ) && 0x11 == bits20_16 && bit15 && 7 == bits14_11 ) // ADDV <V><d>, <Vn>.<T>
                     {
@@ -8642,7 +8858,7 @@ uint64_t Arm64::run( void )
                         }
                         vregs[ d ] = target;
                     }
-                    else if ( 0 == bits23_21 && !bit15 && 0 == bits12_10 ) // TBL <Vd>.<Ta>, { <Vn>.16B, <Vn+1>.16B, <Vn+2>.16B, <Vn+3>.16B },
+                    else if ( 0 == bits23_21 && !bit15 && 0 == ( bits12_10 & 3 ) ) // TBL / TBX <Vd>.<Ta>, { <Vn>.16B, <Vn+1>.16B, <Vn+2>.16B, <Vn+3>.16B },
                     {
                         uint64_t m = opbits( 16, 5 );
                         uint64_t len = opbits( 13, 2 );
@@ -8661,9 +8877,11 @@ uint64_t Arm64::run( void )
                             {
                                 uint64_t src_item = index / 16;
                                 uint64_t src_index = index % 16;
-                                assert( src[ 0 ].get8( index ) == src[ src_item ].get8( src_index ) ); // index will reach into subsequent src entries!
+                                assert( src_item < reg_count );
                                 target.set8( i, src[ src_item ].get8( src_index ) );
                             }
+                            else if ( opbit( 12 ) ) // TBX preserves the old destination byte
+                                target.set8( i, vregs[ d ].get8( i ) );
                         }
                         vregs[ d ] = target;
                     }

@@ -354,6 +354,16 @@ CPU-engine test in both release and debug modes. It checks all 11,328 valid
 logical-immediate encodings, 122,880 unsigned bitfield cases (32/64-bit widths,
 zero registers, destination aliases, and preserved flags), and unaligned small
 copies with destination canaries. The mask and bitfield oracles construct results
-bit by bit. It also checks 14,040 scalar CLZ, RBIT, REV16, REV32, and REV64
+bit by bit. It also checks 17,160 scalar CLS, CLZ, RBIT, REV16, REV32, and REV64
 cases, including every one-hot bit and its complement, random inputs, register
 aliases, and preserved flags. Set `CXX` to select a different host C++ compiler.
+
+Baseline compiler coverage also includes signed/unsigned NEON halving arithmetic,
+high-half narrowing adds/subtracts, widening absolute differences and accumulation,
+signed widening subtraction, scalar/vector CLS/CLZ, SLI/SRI, TBX, and integer/SIMD
+LDNP/STNP pairs. The `...2` forms preserve or select the appropriate register half.
+`tests/test_compiler_instructions.py` checks boundary and randomized inputs against
+independent integer models and native ARM64, including aliases, upper-lane clearing,
+preserved NZCV/FPSR.QC, trace decoding, and ordinary C loops compiled at `-O3`.
+`tests/test_nontemporal_pairs.py` covers pair widths, signed offsets, SP bases,
+zero registers, base/destination aliases, and unchanged base registers.

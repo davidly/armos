@@ -23,7 +23,8 @@ class IntegerDecodeTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn('14040 scalar bit/count/reverse cases passed', result.stdout)
+                self.assertIn('17160 scalar bit/count/reverse cases passed', result.stdout)
+                self.assertIn('15 reserved compiler instruction encodings rejected', result.stdout)
                 self.assertIn('11328 logical masks and 122880 unsigned bitfield cases passed', result.stdout)
 
 

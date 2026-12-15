@@ -632,7 +632,9 @@ print('first')
                 '        deadline=time.monotonic()+5\n'
                 '        while not Path(' + repr(other + '-ready') + ').exists() and time.monotonic()<deadline: time.sleep(.01)\n'
                 '        self.assertTrue(Path(' + repr(other + '-ready') + ').exists())\n')
-        (directory / 'test_exclusive.py').write_text('import unittest\n')
+        (directory / 'test_exclusive.py').write_text(
+            'import unittest\nclass Exclusive(unittest.TestCase):\n'
+            '    def test_exclusive(self): self.assertTrue(True)\n')
         cases = m.make_cases(profile, self.root)
         self.assertFalse(next(c for c in cases if c.app == 'test_a').serial)
         host = next(c for c in cases if c.app == 'test_a')

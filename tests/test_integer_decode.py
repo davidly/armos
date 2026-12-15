@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class IntegerDecodeTests(unittest.TestCase):
     def test_masks_bitfields_and_small_copies(self):
-        compiler = shlex.split(os.environ.get('CXX', 'c++'))
+        compiler = shlex.split(os.environ.get('CXX', '')) or [shutil.which('clang++') or shutil.which('g++') or '']
         if not compiler or not shutil.which(compiler[0]):
             self.skipTest('A native C++ compiler is required')
         with tempfile.TemporaryDirectory(prefix='armos-integer-') as directory:

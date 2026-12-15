@@ -657,6 +657,66 @@ print('first')
                          ['unit/test_a', 'unit/test_b', 'unit/test_exclusive'])
         self.assertTrue(report['comparisons'][0]['matched'])
 
+    def test_audited_unit_overlaps_guest_execution(self):
+        config = self.unit_config()
+        segment = config['profiles']['demo']['suites'][-1]['segments'][0]
+        segment.update(parallel=True, guest_safe_modules=['test_initial'])
+        (self.root / 'unit tests/test_initial.py').write_text(
+            'import unittest,time\nfrom pathlib import Path\n'
+            'class Overlap(unittest.TestCase):\n'
+            '    def test_overlap(self):\n'
+            '        Path("unit-ready").touch()\n'
+            '        deadline=time.monotonic()+5\n'
+            '        while not Path("guest-ready").exists() and time.monotonic()<deadline: time.sleep(.01)\n'
+            '        self.assertTrue(Path("guest-ready").exists())\n')
+        self.script('echo.py', 'import time\nfrom pathlib import Path\n'
+                    'Path("guest-ready").touch()\ndeadline=time.monotonic()+5\n'
+                    'while not Path("unit-ready").exists() and time.monotonic()<deadline: time.sleep(.01)\n'
+                    'assert Path("unit-ready").exists()\nprint("hello")\n')
+        (self.root / 'baseline.txt').write_text('test echo\nhello\n')
+        (self.root / 'test_suites.json').write_text(json.dumps(config))
+        code, output = self.invoke('-j', '2')
+        self.assertEqual(code, 0, output)
+
+    def test_split_units_keep_fixtures_and_cover_every_method(self):
+        config = self.unit_config()
+        segment = config['profiles']['demo']['suites'][-1]['segments'][0]
+        segment.update(parallel=True, split_modules=['test_initial'])
+        (self.root / 'unit tests/test_initial.py').write_text(
+            'import unittest\nfrom pathlib import Path\n'
+            'class Split(unittest.TestCase):\n'
+            '    @classmethod\n'
+            '    def setUpClass(cls): cls.value=42\n'
+            '    def test_one(self): self.assertEqual(self.value,42)\n'
+            '    def test_one_more(self): self.assertEqual(self.value,42)\n'
+            '    def test_two(self): self.assertEqual(self.value,42)\n')
+        (self.root / 'test_suites.json').write_text(json.dumps(config))
+        cases = m.make_cases(config['profiles']['demo'], self.root)
+        self.assertEqual([c.name for c in cases if c.suite == 'unit'],
+                         ['unit/test_initial/Split.test_one', 'unit/test_initial/Split.test_one_more',
+                          'unit/test_initial/Split.test_two'])
+        code, output = self.invoke('--suite', 'unit', '-j', '2')
+        self.assertEqual(code, 0, output)
+        report = json.loads((self.root / 'output/runall_results.json').read_text())
+        self.assertEqual(report['counts']['passed'], 3)
+        diagnostics = (self.root / 'output/unit.txt.stderr').read_text()
+        self.assertEqual(diagnostics.count('Ran 1 test'), 3)
+
+    def test_default_worker_count_and_explicit_override(self):
+        self.unit_config()
+        with mock.patch.object(m, 'available_cpus', return_value=24):
+            code, output = self.invoke('--suite', 'unit')
+            self.assertEqual(code, 0, output)
+            self.assertIn('24 workers', output)
+            code, output = self.invoke('--suite', 'unit', '-j', '2')
+            self.assertEqual(code, 0, output)
+            self.assertIn('2 workers', output)
+        with mock.patch.object(m.os, 'process_cpu_count', return_value=24, create=True):
+            self.assertEqual(m.available_cpus(), 24)
+        with mock.patch.object(m.os, 'process_cpu_count', return_value=None, create=True), \
+             mock.patch.object(m.os, 'sched_getaffinity', return_value={1, 3, 5}, create=True):
+            self.assertEqual(m.available_cpus(), 3)
+
     def test_guest_filters_omit_unittest_discovery(self):
         self.unit_config()
         self.script('echo.py', 'print("hello")\n')

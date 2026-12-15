@@ -186,7 +186,22 @@
             {
               "kind": "unittest",
               "directory": "tests",
-              "parallel": true
+              "parallel": true,
+              "guest_safe_modules": [
+                "test_build_host",
+                "test_compiler_baselines",
+                "test_compiler_instructions",
+                "test_fp_rounding",
+                "test_integer_decode",
+                "test_matrix_sqrt",
+                "test_nontemporal_pairs",
+                "test_runall",
+                "test_scalar_dup",
+                "test_scalar_fp",
+                "test_sqxtun",
+                "test_uqxtn",
+                "test_vector_reverse"
+              ]
             }
           ]
         }
@@ -287,7 +302,14 @@
           "lenum",
           "tgets",
           "sleeptm"
-        ]
+        ],
+        "priorities": {
+          "test_fast_tier": 100,
+          "test_fast_path": 100,
+          "test_compiler_instructions": 100,
+          "test_integer_decode": 100,
+          "test_matrix_sqrt": 100
+        }
       }
     }
   }

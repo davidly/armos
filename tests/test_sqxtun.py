@@ -1,6 +1,7 @@
 """Execute compiler-generated SIMD boundary/aliasing/status checks using the installed ARM toolchain."""
 import os
 from pathlib import Path
+import platform
 import struct
 import subprocess
 import tempfile
@@ -14,8 +15,10 @@ class SaturatingUnsignedNarrowTests(unittest.TestCase):
         host = 'windows-x64' if os.name == 'nt' else 'linux'
         suffix = '.exe' if os.name == 'nt' else ''
         target = 'aarch64-buildroot-linux-gnu'
-        gcc = ROOT/'toolchains'/(target+'-'+host)/'bin'/(target+'-gcc'+suffix)
-        cls.emulator = ROOT/('armos'+suffix)
+        default = 'aarch64-gcc-14.3.0-macos' if platform.system() == 'Darwin' else target+'-'+host
+        prefix = Path(os.environ.get('ARMOS_TOOLCHAIN', str(ROOT/'toolchains'/default)))
+        gcc = prefix/'bin'/(target+'-gcc'+suffix)
+        cls.emulator = Path(os.environ.get('ARMOS_TEST_EMULATOR', str(ROOT/('armos'+suffix))))
         if not gcc.is_file() or not cls.emulator.is_file():
             raise unittest.SkipTest('Install the local ARM compiler and build armos first')
         cls.temp = tempfile.TemporaryDirectory(prefix='armos-sqxtun-')

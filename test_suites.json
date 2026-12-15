@@ -179,6 +179,16 @@
               "phase": 3
             }
           ]
+        },
+        {
+          "id": "unit",
+          "segments": [
+            {
+              "kind": "unittest",
+              "directory": "tests",
+              "parallel": true
+            }
+          ]
         }
       ],
       "outputs": [
@@ -196,6 +206,13 @@
             "rust"
           ],
           "whitespace": "exact"
+        },
+        {
+          "path": "tests/unit_tests.txt",
+          "suites": [
+            "unit"
+          ],
+          "compare": false
         }
       ],
       "nested": "bin/armos",

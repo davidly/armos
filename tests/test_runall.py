@@ -541,6 +541,131 @@ print('first')
         report=json.loads((self.root/'output/runall_results.json').read_text())
         self.assertEqual(report['counts']['failed'],1)
 
+    def unit_config(self):
+        config = self.config()
+        profile = config['profiles']['demo']
+        profile['suites'].append({'id': 'unit', 'segments': [
+            {'kind': 'unittest', 'directory': 'unit tests'}]})
+        profile['outputs'].append({'path': 'unit.txt', 'suites': ['unit'], 'compare': False})
+        directory = self.root / 'unit tests'
+        directory.mkdir()
+        (directory / 'test_initial.py').write_text(
+            'from pathlib import Path\nimport unittest\n'
+            'class Initial(unittest.TestCase):\n'
+            '    def test_host(self):\n'
+            '        Path("unit-ran").write_text("yes")\n'
+            '        self.assertEqual(6 * 7, 42)\n')
+        (self.root / 'test_suites.json').write_text(json.dumps(config))
+        return config
+
+    def test_unittest_discovery_uses_host_python_and_is_exclusive(self):
+        config = self.unit_config()
+        case = m.make_cases(config['profiles']['demo'], self.root)[-1]
+        self.assertEqual(case.name, 'unit/unittest')
+        self.assertTrue(case.serial)
+        self.assertTrue(case.steps[0].host)
+        # Even with an unusable nested chain, host tests invoke Python directly.
+        self.runner.command = [sys.executable, 'missing-outer.py', 'missing-inner']
+        result = self.runner.run(case)
+        self.assertEqual(result['status'], 'passed', result)
+        self.assertEqual(result['steps'][0]['command'][:3], [sys.executable, '-m', 'unittest'])
+        self.assertIn('Ran 1 test', result['stderr'])
+        self.assertEqual((self.root / 'unit-ran').read_text(), 'yes')
+
+    def test_cli_unit_discovery_additions_failures_and_skip(self):
+        config = self.unit_config()
+        config['profiles']['demo']['suites'][-1]['segments'][0]['parallel'] = True
+        (self.root / 'test_suites.json').write_text(json.dumps(config))
+        self.script('echo.py', 'print("hello")\n')
+        (self.root / 'baseline.txt').write_text('test echo\nhello\n')
+        code, output = self.invoke()
+        self.assertEqual(code, 0, output)
+        report = json.loads((self.root / 'output/runall_results.json').read_text())
+        self.assertEqual(report['counts']['passed'], 2)
+        self.assertEqual(len(report['comparisons']), 1)  # Only the guest transcript has a baseline.
+        self.assertTrue(report['comparisons'][0]['matched'])
+        self.assertEqual(m.normalize((self.root / 'output/result.txt').read_text()), ['test echo', 'hello'])
+        self.assertIn('Ran 1 test', (self.root / 'output/unit.txt.stderr').read_text())
+        # New test files enter discovery automatically; an assertion must fail runall.
+        (self.root / 'unit tests/test_added.py').write_text(
+            'import unittest\nclass Added(unittest.TestCase):\n'
+            '    def test_failure(self): self.fail("new unit test failure")\n')
+        for flags in ((), ('--no-compare',)):
+            code, output = self.invoke(*flags)
+            self.assertEqual(code, 1, output)
+            report = json.loads((self.root / 'output/runall_results.json').read_text())
+            self.assertEqual(report['counts']['failed'], 1)
+            self.assertIn('new unit test failure', (self.root / 'output/unit.txt.stderr').read_text())
+        code, output = self.invoke('--skip-unit-tests')
+        self.assertEqual(code, 0, output)
+        report = json.loads((self.root / 'output/runall_results.json').read_text())
+        self.assertEqual([r['suite'] for r in report['results']], ['c'])
+
+    def test_cli_unit_only_and_listing_need_no_guest_emulator(self):
+        self.unit_config()
+        # No guest binary or nested emulator is installed in this temporary checkout.
+        with mock.patch.object(m, 'runner_command', side_effect=AssertionError('guest chain requested')):
+            code, output = self.invoke('--suite', 'unit', '--outer', 'sparcos')
+        self.assertEqual(code, 0, output)
+        code, output = self.invoke('--list')
+        self.assertEqual(code, 0, output)
+        self.assertIn('unit/unittest [exclusive] [host]', output)
+        code, output = self.invoke('--skip-unit-tests', '--list')
+        self.assertEqual(code, 0, output)
+        self.assertNotIn('unit/unittest', output)
+
+    def test_parallel_units_overlap_after_combined_guest_output(self):
+        config = self.unit_config()
+        profile = config['profiles']['demo']
+        profile['scheduling'] = {'combine_outputs': True}
+        segment = profile['suites'][-1]['segments'][0]
+        segment.update(parallel=True, exclusive_modules=['test_exclusive'])
+        directory = self.root / 'unit tests'
+        (directory / 'test_initial.py').unlink()
+        for name, other in [('a', 'b'), ('b', 'a')]:
+            (directory / ('test_' + name + '.py')).write_text(
+                'import unittest,time\nfrom pathlib import Path\n'
+                'class Overlap(unittest.TestCase):\n'
+                '    def test_overlap(self):\n'
+                '        self.assertTrue(Path("guest-done").exists())\n'
+                '        Path(' + repr(name + '-ready') + ').touch()\n'
+                '        deadline=time.monotonic()+5\n'
+                '        while not Path(' + repr(other + '-ready') + ').exists() and time.monotonic()<deadline: time.sleep(.01)\n'
+                '        self.assertTrue(Path(' + repr(other + '-ready') + ').exists())\n')
+        (directory / 'test_exclusive.py').write_text('import unittest\n')
+        cases = m.make_cases(profile, self.root)
+        self.assertFalse(next(c for c in cases if c.app == 'test_a').serial)
+        host = next(c for c in cases if c.app == 'test_a')
+        other_host = next(c for c in cases if c.app == 'test_b')
+        guest = next(c for c in cases if c.suite == 'c')
+        self.assertFalse(m.resource_conflict(host, other_host))
+        self.assertTrue(m.resource_conflict(host, guest))
+        self.assertTrue(m.resource_conflict(guest, host))
+        self.assertTrue(next(c for c in cases if c.app == 'test_exclusive').serial)
+        self.script('echo.py', 'from pathlib import Path\n'
+                    'assert not Path("a-ready").exists()\n'
+                    'Path("guest-done").touch()\nprint("hello")\n')
+        (self.root / 'baseline.txt').write_text('test echo\nhello\n')
+        (self.root / 'test_suites.json').write_text(json.dumps(config))
+        code, output = self.invoke('-j', '2')
+        self.assertEqual(code, 0, output)
+        report = json.loads((self.root / 'output/runall_results.json').read_text())
+        self.assertEqual(report['counts']['passed'], 4)
+        self.assertEqual([r['name'] for r in report['results'] if r['suite'] == 'unit'],
+                         ['unit/test_a', 'unit/test_b', 'unit/test_exclusive'])
+        self.assertTrue(report['comparisons'][0]['matched'])
+
+    def test_guest_filters_omit_unittest_discovery(self):
+        self.unit_config()
+        self.script('echo.py', 'print("hello")\n')
+        (self.root / 'baseline.txt').write_text('test echo\nhello\n')
+        for flags in (('--suite', 'c'), ('--only', 'echo')):
+            code, output = self.invoke(*flags)
+            self.assertEqual(code, 0, output)
+            self.assertFalse((self.root / 'unit-ran').exists())
+            report = json.loads((self.root / 'output/runall_results.json').read_text())
+            self.assertEqual([r['suite'] for r in report['results']], ['c'])
+
     def test_profile_matrix_order_and_basic_codegen_ownership(self):
         cfg=self.config()['profiles']['demo']
         cfg['suites'][0]['segments']=[{'kind':'matrix','apps':'an ba','compilers':['bin','clangbin'],'opts':['2'],'binary':'c_tests/{compiler}{opt}/{app}','label':'{binary}','special':True}]

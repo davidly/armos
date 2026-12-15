@@ -218,6 +218,29 @@ without comparing historical output. Missing binaries fail by default;
 `--skip-missing` explicitly reports them as skipped. `--timeout SECONDS` limits
 each process and kills its process tree on expiry; the default is unlimited.
 
+The default run also executes the `unit` suite: host Python discovery of all
+`test_*.py` files under `tests`, including instruction checks and runner/build
+tests. New test modules enter discovery automatically. Unit-test failures fail
+the overall command; optional compiler, native ARM64, or QEMU checks retain
+their individual prerequisite skips. This stage runs after the guest regressions,
+under the same checkout lock, and records its output in `tests/unit_tests.txt`
+and `tests/unit_tests.txt.stderr` (or beneath `--output-dir`). Its status is also
+included in `runall_results.json`; its variable diagnostic output has no historical
+baseline. The original guest transcript and baseline comparison are retained.
+
+Test modules run in separate Python processes using the same `-j` worker limit
+as guest tests. Methods within each module remain sequential, preserving class
+fixtures. The unit stage starts after guest execution finishes; modules that
+modify shared build artifacts remain exclusive (currently m68's Aztec startup
+checks). Output stays in module order regardless of completion order.
+
+Use `./runall.sh --suite unit` to run just these tests, or
+`./runall.sh --skip-unit-tests` to run just the guest regressions. Explicit guest
+suite/application/optimization filters select those guest cases as before.
+The same options work with `runall.bat` and `python3 runall.py`. Unit tests run
+on the host using their native armos/compiler/reference tools; emulator mode and
+outer selections continue to choose the guest regression execution chain.
+
 The positional emulator selection is retained, for example `python3 runall.py nested`
 or `python3 runall.py rvos` where supported by the built guest emulators. `native`
 executes test binaries directly on a compatible host. `--emulator PATH` overrides

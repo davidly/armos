@@ -32,6 +32,7 @@ def forms():
             add('cls', 'cls', width, bits)
             add('cls', 'clz', width, bits)
         for upper in (False, True):
+            add('wide', 'saddw2' if upper else 'saddw', width, upper=upper)
             for name in ('addhn', 'raddhn', 'subhn', 'rsubhn'):
                 add('narrow', name + ('2' if upper else ''), width, upper=upper)
             for name in ('sabdl', 'uabdl', 'sabal', 'uabal', 'ssubl'):
@@ -84,10 +85,11 @@ def instruction(form):
     if kind == 'narrow':
         output = arrangement(128 if form['upper'] else 64, width)
         source = arrangement(128, width * 2)
-    elif kind == 'long':
+    elif kind in ('long', 'wide'):
         output = arrangement(128, width * 2)
         source = arrangement(128 if form['upper'] else 64, width)
-    text = f'{name} v{dest}.{output}, v1.{source}'
+    left = output if kind == 'wide' else source
+    text = f'{name} v{dest}.{output}, v1.{left}'
     if kind == 'insert':
         return text + f', #{form["shift"]}'
     return text if kind in ('cls', 'count') else text + f', v2.{source}'
@@ -123,7 +125,7 @@ def expected(form, inputs):
         return bytes(out)
     a, b, old = registers[1], registers[2], registers[dest]
     out = bytearray(old if kind == 'narrow' and form['upper'] else bytes(16))
-    count = 64 // width if kind in ('narrow', 'long') else form['bits'] // width
+    count = 64 // width if kind in ('narrow', 'long', 'wide') else form['bits'] // width
     for i in range(count):
         output_width, output_lane = width, i
         if kind == 'halving':
@@ -137,6 +139,10 @@ def expected(form, inputs):
             value += (1 << (width - 1)) if form['name'].startswith('r') else 0
             value = (value % (1 << (width * 2))) // (1 << width)
             output_lane += count if form['upper'] else 0
+        elif kind == 'wide':
+            output_width = width * 2
+            source_lane = i + (count if form['upper'] else 0)
+            value = lane(a, output_width, i) + lane(b, width, source_lane, signed=True)
         elif kind == 'long':
             source_lane = i + (count if form['upper'] else 0)
             signed = form['name'].startswith('s')

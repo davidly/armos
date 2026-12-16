@@ -8133,16 +8133,16 @@ uint64_t Arm64::run( void )
                         uint64_t size = opbits( 22, 2 );
                         uint64_t esize = 8ull << size;
                         uint64_t ebytes = esize / 8;
-                        uint64_t elements = datasize / esize;
+                        uint64_t elements = 64 / esize; // Q selects the source half, not the number of lanes.
                         vec16_t target;
                         for ( uint64_t e = 0; e < elements; e++ )
                         {
                             if ( 1 == ebytes )
-                                target.set16( e, (int16_t) vregs[ n ].get16( e ) + (int16_t) sign_extend( vregs[ m ].get8( ( Q ? 8 : 0 ) + e ), 7 ) );
+                                target.set16( e, vregs[ n ].get16( e ) + sign_extend( vregs[ m ].get8( ( Q ? 8 : 0 ) + e ), 7 ) );
                             else if ( 2 == ebytes )
-                                target.set32( e, (int32_t) vregs[ n ].get32( e ) + (int32_t) sign_extend( vregs[ m ].get16( ( Q ? 4 : 0 ) + e ), 15 ) );
+                                target.set32( e, vregs[ n ].get32( e ) + sign_extend( vregs[ m ].get16( ( Q ? 4 : 0 ) + e ), 15 ) );
                             else if ( 4 == ebytes )
-                                target.set64( e, (int64_t) vregs[ n ].get64( e ) + (int64_t) sign_extend( vregs[ m ].get32( ( Q ? 2 : 0 ) + e ), 31 ) );
+                                target.set64( e, vregs[ n ].get64( e ) + sign_extend( vregs[ m ].get32( ( Q ? 2 : 0 ) + e ), 31 ) );
                             else
                                 unhandled();
                         }

@@ -5591,7 +5591,7 @@ uint64_t Arm64::run( void )
                         uint64_t m = opbits( 16, 5 );
                         uint64_t mval = val_reg_or_zr( m );
                         if ( bit10 ) // csneg
-                            result = ( (uint64_t) ( - (int64_t) mval ) ); // works for !xregs 32-bit result as well
+                            result = 0ull - mval; // works for !xregs 32-bit result as well
                         else // csinv
                             result = ~ mval;
                     }
@@ -6917,7 +6917,7 @@ uint64_t Arm64::run( void )
                             if ( 1 == ebytes )
                                 vregs[ d ].set8( e, vregs[ d ].get8( e ) - ( vregs[ n ].get8( e ) * vregs[ m ].get8( e ) ) );
                             else if ( 2 == ebytes )
-                                vregs[ d ].set16( e, vregs[ d ].get16( e ) - ( vregs[ n ].get16( e ) * vregs[ m ].get16( e ) ) );
+                                vregs[ d ].set16( e, vregs[ d ].get16( e ) - ( (uint32_t) vregs[ n ].get16( e ) * vregs[ m ].get16( e ) ) );
                             else if ( 4 == ebytes )
                                 vregs[ d ].set32( e, vregs[ d ].get32( e ) - ( vregs[ n ].get32( e ) * vregs[ m ].get32( e ) ) );
                             else if ( 8 == ebytes )
@@ -8513,7 +8513,7 @@ uint64_t Arm64::run( void )
                                 target.set8( e, (uint8_t) ( ( vn.get8( e ) * vm.get8( e ) ) + ( accumulate ? vd.get8( e ) : 0 ) ) );
                         else if ( 2 == ebytes )
                             for ( uint64_t e = 0; e < elements; e++ )
-                                target.set16( e, (uint16_t) ( ( vn.get16( e ) * vm.get16( e ) ) + ( accumulate ? vd.get16( e ) : 0 ) ) );
+                                target.set16( e, (uint16_t) ( ( (uint32_t) vn.get16( e ) * vm.get16( e ) ) + ( accumulate ? vd.get16( e ) : 0 ) ) );
                         else if ( 4 == ebytes )
                             for ( uint64_t e = 0; e < elements; e++ )
                                 target.set32( e, (uint32_t) ( ( vn.get32( e ) * vm.get32( e ) ) + ( accumulate ? vd.get32( e ) : 0 ) ) );

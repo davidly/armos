@@ -348,12 +348,11 @@ All hosts use `baseline_runall_test.txt.gz` for common output. The runner reads
 compiler identity from each sensitive guest binary's ELF `.comment` section and
 selects per-test references from `baseline_compilers.json.gz`; it does not query
 the host compiler or select by host OS. Mixed guest compiler versions are supported.
-The normalized C suite has independently validated references for GCC 14.3.0,
-Ubuntu GCC 11.4.0, Homebrew Clang 17.0.3, Ubuntu Clang 18.1.8, and Ubuntu Clang
-21.1.8 (6ubuntu1). The same guest binaries were tested natively on ARM64 Linux
-and under ARMOS. The manifest records compiler-specific output where it differs
-from the common reference. Debian GCC 12.2.0, Debian Clang 14.0.6, and LLVM Clang
-22.1.3 still need verification against the normalized suite.
+The normalized C suite includes references for GCC 11.4.0, 12.2.0, 14.3.0,
+14.3.1, and 15.2.0, and Clang 14, 17, 18, 21, and 22. The Ubuntu Clang 14.0.0
+and LLVM Clang 22.1.3 binaries were checked against QEMU at each compiler-sensitive
+optimization level. The manifest records the validation method and any output
+that differs from the common reference.
 
 References correspond to the standard ARM C build options in `tools/build-tests.py`
 and each test's optimization level. ELF metadata does not encode all build flags;

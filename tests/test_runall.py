@@ -333,14 +333,15 @@ print('first')
         self.assertEqual(self.runner.run(case)['status'], 'failed')
 
     def test_timeout_preserves_output_and_stops_child(self):
-        child = "import time;from pathlib import Path;time.sleep(.7);Path('orphan.txt').touch()"
+        child = "import time;from pathlib import Path;time.sleep(5);Path('orphan.txt').touch()"
         code = self.script('hang.py', 'import subprocess,sys,time\nsubprocess.Popen([sys.executable,"-c",'+repr(child)+'])\nprint("before timeout",flush=True)\ntime.sleep(60)\n')
-        self.args.timeout = .2
+        # Allow Python startup and time for Windows taskkill to terminate the tree.
+        self.args.timeout = 2
         result = self.runner.run(self.case('timeout', code))
         self.assertEqual(result['status'], 'failed', result)
         self.assertIn('Timed out', result['reason'])
         self.assertIn('before timeout', result['stdout'])
-        time.sleep(.8)
+        time.sleep(5.1)
         self.assertFalse((self.root/'orphan.txt').exists())
 
     def test_stop_prevents_new_processes(self):
@@ -652,8 +653,11 @@ print('first')
                 '        while not Path(' + repr(other + '-ready') + ').exists() and time.monotonic()<deadline: time.sleep(.01)\n'
                 '        self.assertTrue(Path(' + repr(other + '-ready') + ').exists())\n')
         (directory / 'test_exclusive.py').write_text(
-            'import unittest\nclass Exclusive(unittest.TestCase):\n'
-            '    def test_exclusive(self): self.assertTrue(True)\n')
+            'import unittest\nfrom pathlib import Path\n'
+            'class Exclusive(unittest.TestCase):\n'
+            '    def test_runs_after_parallel_modules(self):\n'
+            '        for name in ("a-ready", "b-ready"):\n'
+            '            self.assertTrue(Path(name).exists())\n')
         cases = m.make_cases(profile, self.root)
         self.assertFalse(next(c for c in cases if c.app == 'test_a').serial)
         host = next(c for c in cases if c.app == 'test_a')

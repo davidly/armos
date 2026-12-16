@@ -15,6 +15,7 @@
 #define NOMINMAX // otherwise windows.h overrides things like std::numeric_limits<T>::max()
 
 #include <stdint.h>
+#include <inttypes.h>
 #include <memory.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1136,7 +1137,7 @@ void Arm64::trace_state()
     if ( 0 != symbol_name[ 0 ] )
     {
         if ( 0 != symbol_offset )
-            snprintf( symbol_offset_str, _countof( symbol_offset_str ), " + %llx\n            ", symbol_offset );
+            snprintf( symbol_offset_str, _countof( symbol_offset_str ), " + %" PRIx64 "\n            ", symbol_offset );
         else
             snprintf( symbol_offset_str, _countof( symbol_offset_str ), "\n            " );
     }
@@ -4007,8 +4008,8 @@ void Arm64::trace_state()
     int len = 0;
     for ( int r = 0; r < 31; r++ )
         if ( 0 != regs[ r ] )
-            len += snprintf( & acregs[ len ], 32, "%u:%llx ", r, regs[ r ] );
-    len += snprintf( &acregs[ len ], 32, "sp:%llx", regs[ 31 ] );
+            len += snprintf( & acregs[ len ], 32, "%u:%" PRIx64 " ", r, regs[ r ] );
+    len += snprintf( &acregs[ len ], 32, "sp:%" PRIx64, regs[ 31 ] );
     tracer.Trace( "         %s\n", acregs );
 } //trace_state
 

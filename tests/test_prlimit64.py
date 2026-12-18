@@ -58,8 +58,14 @@ int main(void) {
 class PrlimitTests(unittest.TestCase):
     def test_armos(self):
         target = 'aarch64-buildroot-linux-gnu'
-        host = 'windows-x64' if os.name == 'nt' else 'linux'
-        prefix = Path(os.environ.get('ARMOS_TOOLCHAIN', ROOT / 'toolchains' / (target + '-' + host)))
+        # Where tools/build-*-toolchain.sh install the guest toolchain on each host.
+        if os.name == 'nt':
+            default = target + '-windows-x64'
+        elif platform.system() == 'Darwin':
+            default = 'aarch64-gcc-14.3.0-macos'
+        else:
+            default = target + '-linux'
+        prefix = Path(os.environ.get('ARMOS_TOOLCHAIN', ROOT / 'toolchains' / default))
         cc = prefix / 'bin' / (target + '-gcc' + EXE)
         if not cc.is_file() and platform.system() == 'Linux' and platform.machine() == 'aarch64':
             cc = Path(shutil.which('gcc') or 'gcc')
